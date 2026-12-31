@@ -103,41 +103,22 @@ vec4 draw_distant_water(
     // Specular reflections
 
 #if defined ENVIRONMENT_REFLECTIONS || defined SKY_REFLECTIONS
-    if (view_distance > 128.0) {
-#ifdef SKY_REFLECTIONS
-        vec3 ray_dir = reflect(direction_world, normal);
-        if (dot(normal, ray_dir) >= eps) {
-            float NoV_r = clamp01(dot(normal, -direction_world));
-            vec3 sky_refl = get_sky_reflection(
-                ray_dir,
-                light_levels.y,
-                vec3(0.0)
-            );
-            vec3 fresnel_r = fresnel_dielectric(NoV_r, water_material.f0.x);
-            if (!any(isnan(sky_refl)) && !any(isinf(sky_refl))) {
-                water_color.rgb += sky_refl * fresnel_r *
-                    water_material.ssr_multiplier * fog_visibility;
-            }
-        }
-#endif
-    } else {
-        mat3 new_tbn = get_tbn_matrix(normal);
-        water_color.rgb +=
-            get_specular_reflections(
-                water_material,
-                new_tbn,
-                position_screen,
-                position_view,
-                position_world,
-                normal,
-                flat_normal,
-                direction_world,
-                direction_world * new_tbn,
-                light_levels.y,
-                true
-            ) *
-            fog_visibility;
-    }
+    mat3 new_tbn = get_tbn_matrix(normal);
+    water_color.rgb +=
+        get_specular_reflections(
+            water_material,
+            new_tbn,
+            position_screen,
+            position_view,
+            position_world,
+            normal,
+            flat_normal,
+            direction_world,
+            direction_world * new_tbn,
+            light_levels.y,
+            true
+        ) *
+        fog_visibility;
 #endif
 
     // Purkinje shift
