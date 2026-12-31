@@ -69,14 +69,12 @@ uniform vec2 taa_offset;
                               // which further reduces ghosting but can
                               // introduce flickering artifacts
 #define TAA_OFFCENTER_REJECTION \
-    0.25 // Reduces blur when moving quickly. Too much offcenter rejection
+    0.35 // Reduces blur when moving quickly. Too much offcenter rejection
          // results in aliasing and jittering in motion
 #define TAAU_CONFIDENCE_REJECTION \
-    5.0 // Controls the impact of the "confidence-of-quality" factor on temporal
-        // upscaling. Tradeoff between image clarity and time taken to converge
+    1.0 // Lower value avoids freezing history (ghosting) at lower TAAU scales
 #define TAAU_FLICKER_REDUCTION \
-    1.0 // Increases ghosting but reduces flickering caused by aggressive
-        // clipping
+    0.0 // 0.0 eliminates ghosting caused by suppressing alpha on clipped pixels
 
 /*
 (needed by vertex stage for auto exposure)
@@ -361,13 +359,20 @@ void main() {
     history_color = rgb_to_ycocg(history_color);
     history_color =
         clip_aabb(history_color, min_color, max_color, history_clipped);
-    float flicker_reduction = history_clipped
-        ? 0.0
-        : get_flicker_reduction(history_color, min_color, max_color);
+    float flicker_reduction = 0.0;
+    if (TAAU_FLICKER_REDUCTION > 0.0 && !history_clipped) {
+        flicker_reduction =
+            get_flicker_reduction(history_color, min_color, max_color);
+    }
     history_color = ycocg_to_rgb(history_color);
 
-    alpha *= pow(confidence, TAAU_CONFIDENCE_REJECTION);
+    alpha *= pow(max0(confidence), TAAU_CONFIDENCE_REJECTION);
     alpha *= 1.0 - TAAU_FLICKER_REDUCTION * flicker_reduction;
+    // Responsive near-field floor kills F5/entity ghosting while distant terrain stays stable
+    float responsive_floor = history_clipped
+        ? mix(0.65, 0.25, distance_factor)
+        : mix(0.45, 0.12, distance_factor);
+    alpha = max(alpha, responsive_floor);
 #endif
 
     // Offcenter rejection from Jessie, which is originally by Zombye

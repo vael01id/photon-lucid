@@ -36,20 +36,21 @@ vec3 reinhard(vec3 rgb) { return rgb / (rgb + 1.0); }
 
 void main() {
     ivec2 texel = ivec2(gl_FragCoord.xy);
+    ivec2 max_texel = textureSize(colortex0, 0) - 1;
 
     // Fetch 3x3 neighborhood
     // a b c
     // d e f
     // g h i
-    vec3 a = texelFetch(colortex0, texel + ivec2(-1, 1), 0).rgb;
-    vec3 b = texelFetch(colortex0, texel + ivec2(0, 1), 0).rgb;
-    vec3 c = texelFetch(colortex0, texel + ivec2(1, 1), 0).rgb;
-    vec3 d = texelFetch(colortex0, texel + ivec2(-1, 0), 0).rgb;
-    vec3 e = texelFetch(colortex0, texel, 0).rgb;
-    vec3 f = texelFetch(colortex0, texel + ivec2(1, 0), 0).rgb;
-    vec3 g = texelFetch(colortex0, texel + ivec2(-1, -1), 0).rgb;
-    vec3 h = texelFetch(colortex0, texel + ivec2(0, -1), 0).rgb;
-    vec3 i = texelFetch(colortex0, texel + ivec2(1, -1), 0).rgb;
+    vec3 a = texelFetch(colortex0, clamp(texel + ivec2(-1, 1), ivec2(0), max_texel), 0).rgb;
+    vec3 b = texelFetch(colortex0, clamp(texel + ivec2(0, 1), ivec2(0), max_texel), 0).rgb;
+    vec3 c = texelFetch(colortex0, clamp(texel + ivec2(1, 1), ivec2(0), max_texel), 0).rgb;
+    vec3 d = texelFetch(colortex0, clamp(texel + ivec2(-1, 0), ivec2(0), max_texel), 0).rgb;
+    vec3 e = texelFetch(colortex0, clamp(texel, ivec2(0), max_texel), 0).rgb;
+    vec3 f = texelFetch(colortex0, clamp(texel + ivec2(1, 0), ivec2(0), max_texel), 0).rgb;
+    vec3 g = texelFetch(colortex0, clamp(texel + ivec2(-1, -1), ivec2(0), max_texel), 0).rgb;
+    vec3 h = texelFetch(colortex0, clamp(texel + ivec2(0, -1), ivec2(0), max_texel), 0).rgb;
+    vec3 i = texelFetch(colortex0, clamp(texel + ivec2(1, -1), ivec2(0), max_texel), 0).rgb;
 
     // Convert to YCoCg
     a = rgb_to_ycocg(reinhard(a));
@@ -74,7 +75,18 @@ void main() {
     max_color += max_of(max_color, a, c, g, i);
     max_color *= 0.5;
 
-    min_color = min_color * 0.5 + 0.5;
-    max_color = max_color * 0.5 + 0.5;
+    // Variance clipping tightens AABB to suppress TAAU ghosting (zero extra fetches)
+    vec3 mu = (1.0 / 9.0) * (a + b + c + d + e + f + g + h + i);
+    vec3 m2 = (1.0 / 9.0) *
+        (a * a + b * b + c * c + d * d + e * e + f * f + g * g + h * h + i * i);
+    vec3 sigma = sqrt(max0(m2 - mu * mu));
+    const float gamma = 1.0;
+
+    min_color = max(min_color, mu - gamma * sigma);
+    max_color = min(max_color, mu + gamma * sigma);
+    max_color = max(min_color, max_color);
+
+    min_color = clamp01(min_color * 0.5 + 0.5);
+    max_color = clamp01(max_color * 0.5 + 0.5);
 }
 //----------------------------------------------------------------------------//
