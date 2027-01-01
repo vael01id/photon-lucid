@@ -289,8 +289,17 @@ void main() {
     disocclusion = disocclusion || any(isnan(history)) || any(isinf(history));
     disocclusion = disocclusion || world_age_changed;
 
-    // Bilinear live sample eliminates 4x4 blocky edge patches and matches disocclusion seamlessly
-    vec4 current_smooth = max0(texture(colortex9, clamp01(uv) * taau_render_scale));
+    // 5-tap cross filter on live colortex9 eliminates blue-noise speckles on rotating/disoccluded edges
+    vec2 c9_uv = clamp01(uv) * taau_render_scale;
+    vec2 c9_px = rcp(vec2(textureSize(colortex9, 0)));
+    vec2 c9_max_uv = max(vec2(taau_render_scale) - 0.5 * c9_px, vec2(0.0));
+    vec4 current_smooth = max0(
+        0.40 * texture(colortex9, clamp(c9_uv, vec2(0.0), c9_max_uv)) +
+        0.15 * texture(colortex9, clamp(c9_uv + vec2(c9_px.x, 0.0), vec2(0.0), c9_max_uv)) +
+        0.15 * texture(colortex9, clamp(c9_uv - vec2(c9_px.x, 0.0), vec2(0.0), c9_max_uv)) +
+        0.15 * texture(colortex9, clamp(c9_uv + vec2(0.0, c9_px.y), vec2(0.0), c9_max_uv)) +
+        0.15 * texture(colortex9, clamp(c9_uv - vec2(0.0, c9_px.y), vec2(0.0), c9_max_uv))
+    );
 
     // Replace history if a disocclusion was detected
     if (disocclusion) {

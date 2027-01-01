@@ -33,6 +33,11 @@ float compute_maximum_horizon_angle(
          ) -
          screen_pos)
             .xy;
+    // Clamp screen-space stride so narrow zoom FOVs don't thrash L2 cache on Voxy walls
+    float step_len = length(ray_step);
+    if (step_len > 0.035) {
+        ray_step *= 0.035 / step_len;
+    }
     vec2 ray_pos = screen_pos.xy +
         ray_step * (dither + max_of(view_pixel_size) * rcp_length(ray_step));
 

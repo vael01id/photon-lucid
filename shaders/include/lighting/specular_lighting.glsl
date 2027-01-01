@@ -233,7 +233,7 @@ vec3 trace_specular_ray(
 
     if (hit) {
         float border_attenuation_factor =
-            mix(0.01, eps, pow4(clamp01(1.0 - gbufferModelViewInverse[2].y)));
+            mix(0.04, 0.015, pow4(clamp01(1.0 - gbufferModelViewInverse[2].y)));
         float border_attenuation = (hit_pos.x * hit_pos.y - hit_pos.x) *
             (hit_pos.x * hit_pos.y - hit_pos.y);
         border_attenuation = dampen(

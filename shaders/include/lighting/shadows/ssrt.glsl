@@ -28,8 +28,7 @@ bool raymarch_shadow(
             ? (-z_near - ray_origin_view.z) / max(ray_dir_view.z, eps)
             : max_dist;
 
-    // Uniform fixed screen-space step matching Eclipse's ~0.048 screen reach
-    // (16 * 6 * 0.0005) scaled evenly across SHADOW_SSRT_STEPS
+    // Uniform screen-space step (~0.032 reach for tighter cache locality + finer ridge hits)
     vec3 ray_step =
         view_to_screen_space(
             projection_matrix,
@@ -38,7 +37,7 @@ bool raymarch_shadow(
         ) -
         ray_origin_screen;
     float step_denom = max(max(abs(ray_step.x), abs(ray_step.y)) / 0.0005, 400.0);
-    ray_step *= (96.0 / float(step_count)) / step_denom;
+    ray_step *= (64.0 / float(step_count)) / step_denom;
 
     vec3 ray_pos = ray_origin_screen + ray_step * (0.3 + dither);
 
@@ -79,9 +78,9 @@ bool raymarch_shadow(
             float z_bias = max(0.06, z_ray * 0.0012);
             float z_norm = max0(z_ray * inv_far);
             float rel_dist = z_diff / max(z_ray, eps);
-            // Normalized relative thickness test from Eclipse SSRT_Shadows
+            // Relative thickness accommodates top-down canopy->ground shadows over Voxy
             bool inside =
-                z_diff > z_bias && rel_dist < 0.035 / (1.0 + z_norm);
+                z_diff > z_bias && rel_dist < 0.12 / (1.0 + 0.5 * z_norm);
             hit = inside || hit;
 
             if (sss_raymarch) {
@@ -131,9 +130,8 @@ float get_screen_space_shadows(
         return 0.0;
     }
 
-    // Dithering for ray offset
+    // Static blue-noise dither avoids per-frame strobing on thin distant Voxy cliffs
     float dither = texelFetch(noisetex, ivec2(gl_FragCoord.xy) & 511, 0).b;
-    dither = r1(frameCounter, dither);
 
     // No random sphere jitter: avoids speckled shadow halos on distant foliage
     vec3 ray_dir = view_light_dir;

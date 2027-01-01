@@ -52,10 +52,15 @@ vec4 draw_crepuscular_rays(
 
     if (
         dists.y < 0.0 // volume not intersected
-                      //|| planet_intersected && r < clouds_cumulus_radius //
-                      // planet blocking clouds
+        || (planet_intersected && r < clouds_cumulus_radius) // planet blocking clouds
         || is_terrain // terrain blocking clouds
     ) {
+        return vec4(vec3(0.0), 1.0);
+    }
+
+    float horizon_fade = smoothstep(-0.02, 0.06, ray_direction_world.y);
+    float rain_fade = 1.0 - smoothstep(0.0, 0.55, rainStrength);
+    if (horizon_fade <= eps || rain_fade <= eps) {
         return vec4(vec3(0.0), 1.0);
     }
 
@@ -130,10 +135,13 @@ vec4 draw_crepuscular_rays(
         + 0.5 * henyey_greenstein_phase(LoV, -0.2); // backwards lobe
 
     scattering *= scattering_coeff * step_transmitted_fraction * light_color *
-        step_length * clouds_params.crepuscular_rays_amount;
+        step_length * clouds_params.crepuscular_rays_amount * horizon_fade * rain_fade;
     scattering *= (6.0 * CREPUSCULAR_RAYS_INTENSITY) * phase;
-    transmittance =
-        mix(vec3(1.0), transmittance, clouds_params.crepuscular_rays_amount);
+    transmittance = mix(
+        vec3(1.0),
+        transmittance,
+        clouds_params.crepuscular_rays_amount * horizon_fade * rain_fade
+    );
 
     return vec4(scattering, 1.0);
 }

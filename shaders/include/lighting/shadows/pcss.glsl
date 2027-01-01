@@ -110,8 +110,11 @@ vec3 shadow_pcf(
 ) {
     // penumbra_size > max_filter_radius: blur
     // penumbra_size < min_filter_radius: anti-alias (blur then sharpen)
+    // Match actual EclipseLog texel width (2 / dist_deriv) across all radii
     float distortion_factor = get_distortion_factor(shadow_clip_pos.xy);
-    float min_filter_radius = 2.0 * shadow_map_pixel_size * distortion_factor;
+    float dist_deriv = get_distortion_derivative(shadow_clip_pos.xy, distortion_factor);
+    float min_filter_radius =
+        2.0 * shadow_map_pixel_size / max(dist_deriv, 0.25);
 
     float filter_radius = max(penumbra_size, min_filter_radius);
     float filter_scale = sqr(filter_radius / min_filter_radius);
@@ -238,7 +241,7 @@ vec3 get_filtered_shadows(
         dist_deriv;
     float NoL_c = clamp01(NoL);
     vec3 bias = flat_normal *
-        max(0.03, texel_world * (0.75 + 0.5 * (1.0 - NoL_c)));
+        max(0.04, texel_world * (1.25 + 0.75 * (1.0 - NoL_c)));
 
     // Light leaking prevention from Complementary Reimagined, used with
     // permission
@@ -301,9 +304,9 @@ vec3 get_filtered_shadows(
     float slope_bias = sqrt(max0(1.0 - NoL_c * NoL_c)) / max(NoL_c, 0.2);
     float z_per_block = 0.5 * SHADOW_DEPTH_SCALE * abs(shadowProjection[2].z);
 #ifdef SHADOW_PCF
-    float receiver_bias = texel_world * clamp(slope_bias, 0.5, 3.0) * z_per_block * 1.25;
+    float receiver_bias = texel_world * clamp(slope_bias, 0.75, 3.0) * z_per_block * 2.2;
 #else
-    float receiver_bias = texel_world * clamp(slope_bias, 0.5, 3.0) * z_per_block * 0.85;
+    float receiver_bias = texel_world * clamp(slope_bias, 0.75, 3.0) * z_per_block * 1.25;
 #endif
     shadow_screen_pos.z -= receiver_bias;
 
