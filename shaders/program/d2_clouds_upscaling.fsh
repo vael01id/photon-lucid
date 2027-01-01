@@ -244,26 +244,42 @@ void main() {
 #define uv_clamped uv
 #endif
 
-    float apparent_distance = current_data.x;
+    float apparent_distance = min(current_data.x, 60000.0);
     float ambient_scattering = current_data.y;
 
-    // Find the closest cloud distance between the current frame and a 4x4 area
-    // of the previous frame
-    float closest_distance =
-        min(apparent_distance,
-            texture_min_4x4(colortex12, uv_clamped * taau_render_scale));
+    // Avoid 4x4 dilation across cloud/mountain silhouettes
+    ivec2 c12_prev_texel = clamp(dst_texel, ivec2(0), textureSize(colortex12, 0) - 1);
+    float prev_dist_here = texelFetch(colortex12, c12_prev_texel, 0).x;
+    if (isnan(prev_dist_here) || isinf(prev_dist_here)) {
+        prev_dist_here = 60000.0;
+    }
+    float closest_distance = (CLOUDS_TEMPORAL_UPSCALING == 1)
+        ? apparent_distance
+        : min(apparent_distance, prev_dist_here);
 
-    // Early exit if clouds covered by terrain
-    if (depth != 1.0) {
-        float view_distance_squared =
-            length_squared(screen_to_view_space(vec3(uv, depth), true));
-        if (view_distance_squared < sqr(closest_distance) || is_hand) {
-            clouds_history = current;
-            clouds_data.x = 1e6; // apparent distance
+    // Early exit if clouds covered by vanilla or LoD terrain
+    if ((depth < 1.0 || is_lod) && !is_hand) {
+#ifdef LOD_MOD_ACTIVE
+        vec3 terrain_view = is_lod
+            ? screen_to_view_space(lod_projection_matrix_inverse, vec3(uv, depth_lod), true)
+            : screen_to_view_space(vec3(uv, depth), true);
+#else
+        vec3 terrain_view = screen_to_view_space(vec3(uv, depth), true);
+#endif
+        float view_distance_squared = length_squared(terrain_view);
+        if (view_distance_squared < sqr(closest_distance) * 0.92) {
+            clouds_history = vec4(0.0, 0.0, 0.0, 1.0);
+            clouds_data.x = 60000.0; // FP16-safe sentinel
             clouds_data.y = 0.0; // pixel age
             clouds_data.z = 0.0; // ambient scattering
             return;
         }
+    } else if (is_hand) {
+        clouds_history = vec4(0.0, 0.0, 0.0, 1.0);
+        clouds_data.x = 60000.0;
+        clouds_data.y = 0.0;
+        clouds_data.z = 0.0;
+        return;
     }
 
     // Reproject clouds
@@ -286,6 +302,9 @@ void main() {
     ));
     vec3 history_data =
         texture(colortex12, previous_uv_clamped * taau_render_scale).xyz;
+    if (any(isnan(history_data)) || any(isinf(history_data))) {
+        history_data = vec3(60000.0, 0.0, 0.0);
+    }
 
     // Depth at the previous position
     float history_depth =
@@ -380,8 +399,10 @@ void main() {
 #endif
 
     clouds_history = max0(mix(current, history, history_weight));
-    clouds_data.x =
-        mix(apparent_distance, apparent_distance_history, history_weight);
+    clouds_data.x = min(
+        mix(apparent_distance, apparent_distance_history, history_weight),
+        60000.0
+    );
     clouds_data.y = min(++pixel_age, CLOUDS_ACCUMULATION_LIMIT);
     clouds_data.z = mix(ambient_scattering, history_data.z, history_weight);
 }

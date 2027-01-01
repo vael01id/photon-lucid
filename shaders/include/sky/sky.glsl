@@ -195,7 +195,7 @@ vec3 draw_sky(
         sky,
         ray_dir,
         mix(clouds_apparent_distance,
-            1e6,
+            60000.0,
             linear_step(1.0, 0.95, clouds_and_aurora.w))
     );
 
@@ -218,7 +218,7 @@ vec4 get_clouds_and_aurora(
     vec3 clear_sky,
     out float clouds_apparent_distance
 ) {
-    clouds_apparent_distance = 1e6;
+    clouds_apparent_distance = 60000.0;
 
     ivec2 texel = ivec2(gl_FragCoord.xy);
     texel.x = texel.x % (sky_map_res.x - 4);

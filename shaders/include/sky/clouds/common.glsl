@@ -20,7 +20,7 @@ struct CloudsResult {
     float apparent_distance;
 };
 
-const CloudsResult clouds_not_hit = CloudsResult(vec4(0.0), 1.0, 1e5);
+const CloudsResult clouds_not_hit = CloudsResult(vec4(0.0), 1.0, 60000.0);
 
 // ----
 

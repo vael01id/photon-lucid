@@ -122,6 +122,7 @@ uniform float biome_humidity;
 
 #include "/include/misc/lod_mod_support.glsl"
 #include "/include/utility/checkerboard.glsl"
+#include "/include/utility/dithering.glsl"
 #include "/include/utility/random.glsl"
 #include "/include/utility/space_conversion.glsl"
 
@@ -164,8 +165,13 @@ void main() {
     vec2 new_uv =
         vec2(checkerboard_pos) / vec2(view_res) * rcp(float(taau_render_scale));
 
-    // Get maximum depth from area covered by this fragment
-    float depth_max = depth_max_4x4(depthtex1, taau_render_scale);
+    // Sample exact terrain depth at this ray (prevents sky depth bleeding onto mountain edges)
+    ivec2 depth_texel = clamp(
+        ivec2(new_uv * vec2(textureSize(depthtex1, 0))),
+        ivec2(0),
+        textureSize(depthtex1, 0) - 1
+    );
+    float depth_max = texelFetch(depthtex1, depth_texel, 0).x;
 
     vec3 screen_pos = vec3(new_uv, depth_max);
     vec3 view_pos = screen_to_view_space(screen_pos, false);
@@ -174,7 +180,12 @@ void main() {
 #ifdef LOD_MOD_ACTIVE
     bool is_lod = false;
     if (depth_max >= 1.0) {
-        float depth_lod = depth_max_4x4(lod_depth_tex, lod_depth_tex_scale);
+        ivec2 lod_texel = clamp(
+            ivec2(new_uv * vec2(textureSize(lod_depth_tex, 0))),
+            ivec2(0),
+            textureSize(lod_depth_tex, 0) - 1
+        );
+        float depth_lod = texelFetch(lod_depth_tex, lod_texel, 0).x;
         is_lod = is_lod_terrain(depth_max, depth_lod);
         if (is_lod) {
             screen_pos = vec3(new_uv, depth_lod);
@@ -208,8 +219,10 @@ void main() {
     );
 #endif
 
-    float dither = texelFetch(noisetex, ivec2(checkerboard_pos & 511), 0).b;
-    dither = r1(frameCounter / checkerboard_area, dither);
+    float dither = interleaved_gradient_noise(
+        vec2(checkerboard_pos),
+        frameCounter / checkerboard_area
+    );
 
 #ifndef BLOCKY_CLOUDS
     CloudsResult result = draw_clouds(
@@ -222,11 +235,11 @@ void main() {
 
     clouds.xyz = result.scattering.xyz;
     clouds.w = result.transmittance;
-    clouds_data.x = result.apparent_distance * rcp(CLOUDS_SCALE);
+    clouds_data.x = min(result.apparent_distance * rcp(CLOUDS_SCALE), 60000.0);
     clouds_data.y = result.scattering.w;
 #else
     clouds = vec4(0.0, 0.0, 0.0, 1.0);
-    clouds_data.x = 1e6;
+    clouds_data.x = 60000.0;
     clouds_data.y = 0.0;
 #endif
 

@@ -379,9 +379,9 @@ CloudsResult draw_altocumulus_clouds(
     );
 
     float apparent_distance = (distance_weight_sum == 0.0)
-        ? 1e6
-        : (distance_sum / distance_weight_sum) +
-            distance(air_viewer_pos, ray_origin);
+        ? 60000.0
+        : min(60000.0, (distance_sum / distance_weight_sum) +
+            distance(air_viewer_pos, ray_origin));
 
     return CloudsResult(
         vec4(clouds_scattering, scattering.y),

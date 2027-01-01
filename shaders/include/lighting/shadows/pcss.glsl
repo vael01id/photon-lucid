@@ -188,7 +188,7 @@ vec3 shadow_pcf(
 
     // sharpening for small penumbra sizes
     float sharpening_threshold =
-        0.4 * max0((min_filter_radius - penumbra_size) / min_filter_radius);
+        0.2 * max0((min_filter_radius - penumbra_size) / min_filter_radius);
     shadow = linear_step(
         sharpening_threshold,
         1.0 - sharpening_threshold,
@@ -211,7 +211,16 @@ vec3 get_filtered_shadows(
 
     float NoL = dot(flat_normal, light_dir);
 
-    vec3 bias = get_shadow_bias(scene_pos, flat_normal, NoL, skylight);
+    vec3 shadow_view_pos_unbiased = transform(shadowModelView, scene_pos);
+    vec3 shadow_clip_pos_unbiased = project_ortho(shadowProjection, shadow_view_pos_unbiased);
+    float dist_factor_bias = get_distortion_factor(shadow_clip_pos_unbiased.xy);
+    float texel_world =
+        (2.0 * shadow_map_pixel_size / max(abs(shadowProjection[0].x), eps)) *
+        (dist_factor_bias * dist_factor_bias) /
+        max(1.0 - SHADOW_DISTORTION, eps);
+    float NoL_c = clamp01(NoL);
+    vec3 bias = flat_normal *
+        max(0.03, texel_world * (0.75 + 0.5 * (1.0 - NoL_c)));
 
     // Light leaking prevention from Complementary Reimagined, used with
     // permission
@@ -271,6 +280,15 @@ vec3 get_filtered_shadows(
     penumbra_size *= 1.0 + 7.0 * sss_amount;
 #endif
 
+    float slope_bias = sqrt(max0(1.0 - NoL_c * NoL_c)) / max(NoL_c, 0.2);
+    float z_per_block = 0.5 * SHADOW_DEPTH_SCALE * abs(shadowProjection[2].z);
+#ifdef SHADOW_PCF
+    float receiver_bias = texel_world * clamp(slope_bias, 0.5, 3.0) * z_per_block * 1.25;
+#else
+    float receiver_bias = texel_world * clamp(slope_bias, 0.5, 3.0) * z_per_block * 0.85;
+#endif
+    shadow_screen_pos.z -= receiver_bias;
+
 #ifdef SHADOW_COLOR
     // Calculate position without light leaking fix applied, for colored shadow
     // Applying light leaking fix to translucent shadows causes artifacts on
@@ -281,6 +299,7 @@ vec3 get_filtered_shadows(
         project_ortho(shadowProjection, shadow_view_pos_translucent);
     vec3 shadow_screen_pos_translucent =
         distort_shadow_space(shadow_clip_pos_translucent) * 0.5 + 0.5;
+    shadow_screen_pos_translucent.z -= receiver_bias;
 #endif
 
 #ifdef SHADOW_PCF

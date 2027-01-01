@@ -233,6 +233,8 @@ void voxy_emitFragment(VoxyFragmentParameters parameters) {
     shadows *= cloud_shadows;
 #endif
 
+    // Premultiplied alpha to match voxy.json blending ("ONE ONE_MINUS_SRC_ALPHA")
+    // and vanilla gbuffers_all_translucent.fsh (prevents over-bright white Voxy ice/glass).
     fragment_color.rgb = get_diffuse_lighting(
         material,
         pos_scene,
@@ -252,11 +254,11 @@ void voxy_emitFragment(VoxyFragmentParameters parameters) {
         NoV,
         NoH,
         LoV
-    );
+    ) * alpha;
     fragment_color.a = alpha;
 
     // Apply fog
 
     vec4 fog = common_fog(length(pos_scene), false);
-    fragment_color.rgb = fragment_color.rgb * fog.a + fog.rgb;
+    fragment_color.rgb = fragment_color.rgb * fog.a + fog.rgb * alpha;
 }

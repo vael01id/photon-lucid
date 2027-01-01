@@ -5,12 +5,15 @@
 vec4 read_clouds_and_aurora(vec2 uv, out float apparent_distance) {
 #if defined WORLD_OVERWORLD
     // Soften clouds for new pixels
-    float pixel_age =
-        texelFetch(colortex12, ivec2(uv * view_res * taau_render_scale), 0).y;
+    ivec2 c12_max = textureSize(colortex12, 0) - 1;
+    ivec2 c12_texel = clamp(ivec2(uv * view_res * taau_render_scale), ivec2(0), c12_max);
+    float pixel_age = texelFetch(colortex12, c12_texel, 0).y;
     float ld = 2.0 * dampen(max0(1.0 - 0.1 * pixel_age));
 
-    apparent_distance =
-        min_of(textureGather(colortex12, uv * taau_render_scale, 0));
+    apparent_distance = texelFetch(colortex12, c12_texel, 0).x;
+    if (isnan(apparent_distance) || isinf(apparent_distance)) {
+        apparent_distance = 60000.0;
+    }
     vec4 result = textureLod(colortex11, uv * taau_render_scale, ld);
 
     if (LIGHTNING_FLASH_UNIFORM > 0.01) {

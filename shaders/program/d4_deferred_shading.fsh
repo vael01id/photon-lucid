@@ -346,6 +346,19 @@ void main() {
         vec3 flat_normal = decode_unit_vector(data[2]);
         vec2 light_levels = data[3];
 
+#ifdef LOD_MOD_ACTIVE
+        // Subtle world-anchored 1-block micro-detail breaks up coarse distant LOD quads
+        if (is_lod && material_mask == 0u) {
+            float lod_dist = length(position_scene);
+            float detail_fade = smoothstep(140.0, 320.0, lod_dist) *
+                (1.0 - smoothstep(1100.0, 2000.0, lod_dist));
+            if (detail_fade > eps) {
+                float grain = hash1(floor(position_world)) - 0.5;
+                albedo *= 1.0 + grain * (0.11 * detail_fade);
+            }
+        }
+#endif
+
 #if !defined USE_SEPARATE_ENTITY_DRAWS
         uint overlay_id = uint(255.0 * overlays.a);
         albedo = overlay_id == 0u ? albedo + overlays.rgb
@@ -655,10 +668,16 @@ void main() {
 #ifdef BLOCKY_CLOUDS
         fragment_color = fragment_color * blocky_clouds.w + blocky_clouds.xyz;
 #else
-        if (sqr(clouds_apparent_distance) < length_squared(position_view)) {
-            fragment_color =
-                fragment_color * clouds_and_aurora.w + clouds_and_aurora.xyz;
-        }
+        float cloud_vis = smoothstep(
+            0.90,
+            1.05,
+            view_distance / max(clouds_apparent_distance, eps)
+        );
+        fragment_color = mix(
+            fragment_color,
+            fragment_color * clouds_and_aurora.w + clouds_and_aurora.xyz,
+            cloud_vis
+        );
 #endif
 
         // Apply rainbows in front of terrain
@@ -669,7 +688,7 @@ void main() {
             direction_world,
             min(view_distance,
                 mix(clouds_apparent_distance,
-                    1e6,
+                    60000.0,
                     linear_step(1.0, 0.95, clouds_and_aurora.w)))
         );
 #endif

@@ -435,10 +435,16 @@ void main() {
         read_clouds_and_aurora(refracted_uv, clouds_apparent_distance);
 
     if (is_translucent || is_translucent_lod) {
-        if (clouds_apparent_distance < view_distance) {
-            fragment_color =
-                fragment_color * clouds_and_aurora.w + clouds_and_aurora.xyz;
-        }
+        float cloud_vis = smoothstep(
+            0.90,
+            1.05,
+            view_distance / max(clouds_apparent_distance, eps)
+        );
+        fragment_color = mix(
+            fragment_color,
+            fragment_color * clouds_and_aurora.w + clouds_and_aurora.xyz,
+            cloud_vis
+        );
     }
 #endif
 
