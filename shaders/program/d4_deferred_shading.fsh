@@ -506,16 +506,13 @@ void main() {
             );
 #endif
 
-            // Seamless Eclipse-style SSRT across both shadow map & Voxy LODs
+            // Gate Eclipse-style SSRT to transition/Voxy zone (0..48m uses log shadow map)
 #ifdef SHADOW_SSRT
             float ssrt_shadow = 1.0;
-            bool need_ssrt =
-                (shadow_distance_fade >= 1.0 - eps ? NoL > 1e-3 : true) &&
-                (shadow_distance_fade >= eps || max_of(shadow_near) > eps);
-            if (need_ssrt) {
+            if (shadow_distance_fade > eps && NoL > 1e-3) {
                 bool ssrt_sss =
                     material.sss_amount > eps && shadow_distance_fade < 1.0 - eps;
-                ssrt_shadow = get_screen_space_shadows(
+                float ssrt_raw = get_screen_space_shadows(
                     uv,
                     position_view,
                     depth,
@@ -526,11 +523,17 @@ void main() {
                     ssrt_sss,
                     sss_depth_distant
                 );
+                ssrt_shadow = mix(
+                    1.0,
+                    ssrt_raw,
+                    smoothstep(0.0, 0.20, shadow_distance_fade)
+                );
             }
 
-            shadows =
-                mix(shadow_near, vec3(1.0), clamp01(shadow_distance_fade)) *
-                ssrt_shadow;
+            shadows = (shadow_distance_fade >= 1.0 - eps && NoL <= 1e-3)
+                ? vec3(0.0)
+                : mix(shadow_near, vec3(1.0), clamp01(shadow_distance_fade)) *
+                      ssrt_shadow;
 #else
             if (shadow_distance_fade >= eps) {
                 shadow_distant = get_lightmap_shadows(light_levels.y);

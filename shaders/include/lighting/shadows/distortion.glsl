@@ -3,19 +3,32 @@
 
 #include "/include/utility/fast_math.glsl"
 
-// Euclidian distance is defined as sqrt(a^2 + b^2 + ...). This function instead
-// does quartic_root(a^4 + b^4 + ...). This results in smaller distances along
-// the diagonal axes
-float quartic_length(vec2 v) { return sqrt(sqrt(pow4(v.x) + pow4(v.y))); }
+// Logarithmic shadow distortion ported from Eclipse Shaders (Shadow_Params.glsl)
+const float eclipse_shadow_k = 1.8;
+const float eclipse_shadow_d0 =
+    0.04 + (1.0 - clamp(shadowDistance - 64.0, 0.0, 1.0)) * 0.1;
+const float eclipse_shadow_d1 = 0.61;
+const float eclipse_shadow_a = exp(eclipse_shadow_d0);
+const float eclipse_shadow_b = (exp(eclipse_shadow_d1) - eclipse_shadow_a) *
+    (150.0 / 128.0);
 
 float get_distortion_factor(vec2 shadow_clip_pos) {
-    return quartic_length(shadow_clip_pos) * SHADOW_DISTORTION +
-        (1.0 - SHADOW_DISTORTION);
+    return log(length(shadow_clip_pos) * eclipse_shadow_b + eclipse_shadow_a) *
+        eclipse_shadow_k;
+}
+
+float get_distortion_derivative(vec2 shadow_clip_pos, float distortion_factor) {
+    float r = length(shadow_clip_pos);
+    float denom = r * eclipse_shadow_b + eclipse_shadow_a;
+    float df = max(distortion_factor, eps);
+    float num = 1.0 - (eclipse_shadow_k * eclipse_shadow_b * r) /
+        max(denom * df, eps);
+    return max(num / df, 0.05);
 }
 
 vec3 distort_shadow_space(vec3 shadow_clip_pos, float distortion_factor) {
     return shadow_clip_pos *
-        vec3(vec2(rcp(distortion_factor)), SHADOW_DEPTH_SCALE);
+        vec3(vec2(rcp(max(distortion_factor, eps))), SHADOW_DEPTH_SCALE);
 }
 
 vec3 distort_shadow_space(vec3 shadow_clip_pos) {
@@ -24,8 +37,16 @@ vec3 distort_shadow_space(vec3 shadow_clip_pos) {
 }
 
 vec3 undistort_shadow_space(vec3 shadow_clip_pos) {
-    shadow_clip_pos.xy *=
-        (1.0 - SHADOW_DISTORTION) / (1.0 - quartic_length(shadow_clip_pos.xy));
+    float rp = length(shadow_clip_pos.xy);
+    float r = rp * get_distortion_factor(shadow_clip_pos.xy);
+    for (int i = 0; i < 3; ++i) {
+        float f = log(r * eclipse_shadow_b + eclipse_shadow_a) *
+            eclipse_shadow_k;
+        float g = r / max(f, eps) - rp;
+        float gp = get_distortion_derivative(vec2(r, 0.0), f);
+        r = max(r - g / gp, 0.0);
+    }
+    shadow_clip_pos.xy *= (rp > eps) ? (r / rp) : eclipse_shadow_d0 * eclipse_shadow_k;
     shadow_clip_pos.z *= rcp(SHADOW_DEPTH_SCALE);
     return shadow_clip_pos;
 }

@@ -125,10 +125,23 @@ vec3 shadow_pcf(
     vec3 color_sum = vec3(0.0);
     float weight_sum = 0.0;
 
+    // Incremental spiral rotation ported from Eclipse Shaders (no loop trig/sqrt)
+    float s_variance = dither * 0.897;
+    float s_inv_total = rcp(max(float(step_count - 1) + s_variance, 1.0));
+    const float s_dtheta = pi * 2.26;
+    const float s_cstep = cos(s_dtheta);
+    const float s_sstep = sin(s_dtheta);
+    float s_theta0 = s_variance * s_dtheta;
+    vec2 s_rot_dir = vec2(cos(s_theta0), sin(s_theta0));
+
     // perform first 4 iterations and filter shadow color
     for (int i = 0; i < 4; ++i) {
-        vec2 offset =
-            vogel_disc_sample(i, step_count, dither * tau) * filter_radius;
+        float s_spiral = (float(i) + s_variance) * s_inv_total;
+        vec2 offset = s_rot_dir * (s_spiral * filter_radius);
+        s_rot_dir = vec2(
+            s_rot_dir.x * s_cstep - s_rot_dir.y * s_sstep,
+            s_rot_dir.x * s_sstep + s_rot_dir.y * s_cstep
+        );
 
         vec2 uv = shadow_clip_pos.xy + offset;
         uv /= get_distortion_factor(uv);
@@ -174,8 +187,12 @@ vec3 shadow_pcf(
 
     // perform remaining iterations
     for (int i = 4; i < step_count; ++i) {
-        vec2 offset =
-            vogel_disc_sample(i, step_count, dither * tau) * filter_radius;
+        float s_spiral = (float(i) + s_variance) * s_inv_total;
+        vec2 offset = s_rot_dir * (s_spiral * filter_radius);
+        s_rot_dir = vec2(
+            s_rot_dir.x * s_cstep - s_rot_dir.y * s_sstep,
+            s_rot_dir.x * s_sstep + s_rot_dir.y * s_cstep
+        );
 
         vec2 uv = shadow_clip_pos.xy + offset;
         uv /= get_distortion_factor(uv);
@@ -214,10 +231,11 @@ vec3 get_filtered_shadows(
     vec3 shadow_view_pos_unbiased = transform(shadowModelView, scene_pos);
     vec3 shadow_clip_pos_unbiased = project_ortho(shadowProjection, shadow_view_pos_unbiased);
     float dist_factor_bias = get_distortion_factor(shadow_clip_pos_unbiased.xy);
+    float dist_deriv =
+        get_distortion_derivative(shadow_clip_pos_unbiased.xy, dist_factor_bias);
     float texel_world =
-        (2.0 * shadow_map_pixel_size / max(abs(shadowProjection[0].x), eps)) *
-        (dist_factor_bias * dist_factor_bias) /
-        max(1.0 - SHADOW_DISTORTION, eps);
+        (2.0 * shadow_map_pixel_size / max(abs(shadowProjection[0].x), eps)) /
+        dist_deriv;
     float NoL_c = clamp01(NoL);
     vec3 bias = flat_normal *
         max(0.03, texel_world * (0.75 + 0.5 * (1.0 - NoL_c)));
