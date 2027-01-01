@@ -75,8 +75,7 @@ vec3 get_light_color() {
 float get_skylight_boost() {
     float early_night =
         linear_step(0.05, 1.0, exp(-25.0 * sqr(sun_dir.y + 0.3)));
-    float night_lift = linear_step(0.05, -0.15, sun_dir.y);
-    return 1.0 + 0.5 * early_night + 0.85 * night_lift;
+    return 1.0 + 0.5 * early_night;
 }
 
 #endif // INCLUDE_LIGHTING_COLORS_LIGHT_COLOR

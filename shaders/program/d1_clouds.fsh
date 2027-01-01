@@ -165,16 +165,18 @@ void main() {
     vec2 new_uv =
         vec2(checkerboard_pos) / vec2(view_res) * rcp(float(taau_render_scale));
 
-    // Sample max depth over the 4x4 tile and ignore close foreground terrain (vanilla AND LoD)
-    // strictly below the lowest cloud layer so peeking past towers/trees/hills never reveals a hole.
+    // Sample max depth over the 4x4 tile and ignore close foreground geometry (vanilla AND LoD).
+    // Below clouds, ignore up to the lowest cloud layer; above/inside clouds, still ignore < 32 blocks
+    // so the F5 player/elytra/trident never punches trails through clouds underneath.
     float depth_max = depth_max_4x4(depthtex1, taau_render_scale);
     bool below_cumulus =
         CLOUDS_SCALE * (eyeAltitude - SEA_LEVEL) < CLOUDS_CUMULUS_ALTITUDE;
-    float cloud_ignore_dist_sq =
-        sqr(min(CLOUDS_CUMULUS_ALTITUDE, CLOUDS_CUMULUS_CONGESTUS_ALTITUDE) * 0.90);
+    float cloud_ignore_dist_sq = below_cumulus
+        ? sqr(min(CLOUDS_CUMULUS_ALTITUDE, CLOUDS_CUMULUS_CONGESTUS_ALTITUDE) * 0.90)
+        : sqr(32.0 * CLOUDS_SCALE);
     if (depth_max < hand_depth) {
         depth_max = 1.0;
-    } else if (depth_max < 1.0 && below_cumulus) {
+    } else if (depth_max < 1.0) {
         vec3 near_view = screen_to_view_space(vec3(new_uv, depth_max), false);
         if (length_squared(near_view) * sqr(CLOUDS_SCALE) < cloud_ignore_dist_sq) {
             depth_max = 1.0;
@@ -184,7 +186,7 @@ void main() {
     vec3 screen_pos = vec3(new_uv, depth_max);
     vec3 view_pos = screen_to_view_space(screen_pos, false);
 
-    // LoD terrain support (apply the same below-cloud foreground guard to Voxy/DH geometry)
+    // LoD terrain support (apply the same foreground guard to Voxy/DH geometry)
 #ifdef LOD_MOD_ACTIVE
     bool is_lod = false;
     if (depth_max >= 1.0) {
@@ -193,8 +195,7 @@ void main() {
         if (is_lod) {
             vec3 lod_screen_pos = vec3(new_uv, depth_lod);
             vec3 lod_view_pos = screen_to_view_space(lod_screen_pos, false, true);
-            if (below_cumulus &&
-                length_squared(lod_view_pos) * sqr(CLOUDS_SCALE) < cloud_ignore_dist_sq) {
+            if (length_squared(lod_view_pos) * sqr(CLOUDS_SCALE) < cloud_ignore_dist_sq) {
                 is_lod = false;
             } else {
                 screen_pos = lod_screen_pos;
