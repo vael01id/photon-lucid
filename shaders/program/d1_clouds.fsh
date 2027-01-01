@@ -172,6 +172,10 @@ void main() {
         textureSize(depthtex1, 0) - 1
     );
     float depth_max = texelFetch(depthtex1, depth_texel, 0).x;
+    // Render clouds behind the hand/held item so moving it never punches a blue hole
+    if (depth_max < hand_depth) {
+        depth_max = 1.0;
+    }
 
     vec3 screen_pos = vec3(new_uv, depth_max);
     vec3 view_pos = screen_to_view_space(screen_pos, false);
@@ -219,10 +223,9 @@ void main() {
     );
 #endif
 
-    float dither = interleaved_gradient_noise(
-        vec2(checkerboard_pos),
-        frameCounter / checkerboard_area
-    );
+    // Isotropic blue noise avoids IGN diagonal comb stripes at 16x cloud upscaling
+    float dither = texelFetch(noisetex, ivec2(checkerboard_pos & 511), 0).b;
+    dither = r1(frameCounter / checkerboard_area, dither);
 
 #ifndef BLOCKY_CLOUDS
     CloudsResult result = draw_clouds(

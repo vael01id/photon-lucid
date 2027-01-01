@@ -668,7 +668,7 @@ void main() {
 #ifdef BLOCKY_CLOUDS
         fragment_color = fragment_color * blocky_clouds.w + blocky_clouds.xyz;
 #else
-        float cloud_vis = smoothstep(
+        float cloud_vis = float(!is_hand) * smoothstep(
             0.90,
             1.05,
             view_distance / max(clouds_apparent_distance, eps)

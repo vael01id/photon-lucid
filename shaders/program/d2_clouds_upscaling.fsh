@@ -257,7 +257,7 @@ void main() {
         ? apparent_distance
         : min(apparent_distance, prev_dist_here);
 
-    // Early exit if clouds covered by vanilla or LoD terrain
+    // Early exit if clouds covered by vanilla or LoD terrain (never punch holes for hand)
     if ((depth < 1.0 || is_lod) && !is_hand) {
 #ifdef LOD_MOD_ACTIVE
         vec3 terrain_view = is_lod
@@ -274,12 +274,6 @@ void main() {
             clouds_data.z = 0.0; // ambient scattering
             return;
         }
-    } else if (is_hand) {
-        clouds_history = vec4(0.0, 0.0, 0.0, 1.0);
-        clouds_data.x = 60000.0;
-        clouds_data.y = 0.0;
-        clouds_data.z = 0.0;
-        return;
     }
 
     // Reproject clouds
@@ -295,11 +289,9 @@ void main() {
 #define previous_uv_clamped previous_uv
 #endif
 
-    vec4 history = max0(catmull_rom_filter_fast(
-        colortex11,
-        previous_uv_clamped * taau_render_scale,
-        0.5
-    ));
+    // Bilinear history avoids Catmull-Rom ringing/comb stripes at 16x cloud upscaling
+    vec4 history =
+        max0(texture(colortex11, previous_uv_clamped * taau_render_scale));
     vec3 history_data =
         texture(colortex12, previous_uv_clamped * taau_render_scale).xyz;
     if (any(isnan(history_data)) || any(isinf(history_data))) {
@@ -320,9 +312,8 @@ void main() {
     // Work out whether the history should be invalidated
     bool disocclusion = clamp01(previous_uv) != previous_uv;
     disocclusion = disocclusion ||
-        (history_depth < 1.0 &&
+        (history_depth > 0.0 && history_depth < 1.0 &&
          distance_to_terrain_squared < sqr(closest_distance));
-    disocclusion = disocclusion || history_depth == 0.0; // Signals hand
     disocclusion = disocclusion || any(isnan(history)) || any(isinf(history));
     disocclusion = disocclusion || world_age_changed;
 
@@ -385,7 +376,8 @@ void main() {
     }
 
     float pixel_age = max0(history_data.y) * float(!disocclusion);
-    float history_weight = 1.0 - rcp(max(pixel_age - checkerboard_area, 1.0));
+    float history_weight =
+        clamp(1.0 - rcp(max(pixel_age, 1.0)), 0.0, 0.90);
 
 #ifndef TAAU
     // Offcenter rejection
