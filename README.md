@@ -4,9 +4,9 @@ Tuned fork of **Photon Shaders (v1.3a)** by Benjamin Stott (**SixthSurge**), opt
 
 ## Screenshots
 
-| Valley & Voxy LOD | Harbor & Water Reflections | Sunlit Village & Haze |
+| Valley & Voxy LOD | Atmospheric Airship | Sunlit Village & Haze |
 | :---: | :---: | :---: |
-| ![Mountain valley with cherry blossoms, volumetric clouds, and Voxy LOD](screenshots/valley.jpg) | ![Medieval harbor with galleon, distant castle, airship, and water reflections](screenshots/harbor.jpg) | ![Sunlit village with airships, volumetric haze, and mountain backdrop](screenshots/village.jpg) |
+| ![Mountain valley with cherry blossoms, volumetric clouds, and Voxy LOD](screenshots/valley.jpg) | ![Glowing airship hovering in foggy mountain terrain](screenshots/airship.jpg) | ![Sunlit village with airships, volumetric haze, and mountain backdrop](screenshots/village.jpg) |
 
 *Captured on Fabric 1.21.1 with Iris 1.8.8, Sodium 0.6.13, Voxy 0.2.14-alpha, and AMD Radeon 680M.*
 
