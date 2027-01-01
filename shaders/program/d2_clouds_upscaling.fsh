@@ -289,47 +289,52 @@ void main() {
     disocclusion = disocclusion || any(isnan(history)) || any(isinf(history));
     disocclusion = disocclusion || world_age_changed;
 
-    // Replace history if a disocclusion was detected
+    // Replace history if a disocclusion was detected (bilinear avoids 4x4 blocky edge patches)
     if (disocclusion) {
-        history = current;
+        vec4 current_smooth = max0(texture(colortex9, clamp01(uv) * taau_render_scale));
+        current = current_smooth;
+        history = current_smooth;
         history_data.z = ambient_scattering;
     }
 
-    // Perform neighbourhood clamping when moving quickly relative to the clouds
+    // Always clamp history when moving fast OR when weather/time/lighting shifts
+    // (stops old clear/rain sky from staying trapped inside a tilted previous_uv box)
     float velocity = rcp(sqr(max(frameTime, eps))) *
         length_squared(cameraPosition - previousCameraPosition);
     float velocity_factor = 75.0 * velocity / max(sqr(closest_distance), eps);
     velocity_factor = velocity_factor / (velocity_factor + 1.0);
 
-    if (velocity_factor > 0.1) {
-        // Fetch 3x3 neighborhood
-        ivec2 max_src = textureSize(colortex9, 0) - 1;
-        vec4 a = texelFetch(colortex9, clamp(src_texel + ivec2(-1, -1), ivec2(0), max_src), 0);
-        vec4 b = texelFetch(colortex9, clamp(src_texel + ivec2(0, -1), ivec2(0), max_src), 0);
-        vec4 c = texelFetch(colortex9, clamp(src_texel + ivec2(1, -1), ivec2(0), max_src), 0);
-        vec4 d = texelFetch(colortex9, clamp(src_texel + ivec2(-1, 0), ivec2(0), max_src), 0);
-        vec4 f = texelFetch(colortex9, clamp(src_texel + ivec2(1, 0), ivec2(0), max_src), 0);
-        vec4 g = texelFetch(colortex9, clamp(src_texel + ivec2(-1, 1), ivec2(0), max_src), 0);
-        vec4 h = texelFetch(colortex9, clamp(src_texel + ivec2(0, 1), ivec2(0), max_src), 0);
-        vec4 i = texelFetch(colortex9, clamp(src_texel + ivec2(1, 1), ivec2(0), max_src), 0);
-        vec4 e = current;
+    // Fetch 3x3 neighborhood from live low-res clouds
+    ivec2 max_src = ivec2(vec2(textureSize(colortex9, 0)) * taau_render_scale) - 1;
+    vec4 a = texelFetch(colortex9, clamp(src_texel + ivec2(-1, -1), ivec2(0), max_src), 0);
+    vec4 b = texelFetch(colortex9, clamp(src_texel + ivec2(0, -1), ivec2(0), max_src), 0);
+    vec4 c = texelFetch(colortex9, clamp(src_texel + ivec2(1, -1), ivec2(0), max_src), 0);
+    vec4 d = texelFetch(colortex9, clamp(src_texel + ivec2(-1, 0), ivec2(0), max_src), 0);
+    vec4 f = texelFetch(colortex9, clamp(src_texel + ivec2(1, 0), ivec2(0), max_src), 0);
+    vec4 g = texelFetch(colortex9, clamp(src_texel + ivec2(-1, 1), ivec2(0), max_src), 0);
+    vec4 h = texelFetch(colortex9, clamp(src_texel + ivec2(0, 1), ivec2(0), max_src), 0);
+    vec4 i = texelFetch(colortex9, clamp(src_texel + ivec2(1, 1), ivec2(0), max_src), 0);
+    vec4 e = current;
 
-        // Soft minimum and maximum ("Hybrid Reconstruction Antialiasing")
-        //        b         a b c
-        // (min d e f + min d e f) / 2
-        //        h         g h i
-        vec4 aabb_min = min_of(b, d, e, f, h);
-        aabb_min += min_of(aabb_min, a, c, g, i);
-        aabb_min *= 0.5;
-        aabb_min = max0(aabb_min);
+    // Soft minimum and maximum ("Hybrid Reconstruction Antialiasing")
+    vec4 aabb_min = min_of(b, d, e, f, h);
+    aabb_min += min_of(aabb_min, a, c, g, i);
+    aabb_min *= 0.5;
+    aabb_min = max0(aabb_min);
 
-        vec4 aabb_max = max_of(b, d, e, f, h);
-        aabb_max += max_of(aabb_max, a, c, g, i);
-        aabb_max *= 0.5;
-        aabb_max = max0(aabb_max);
+    vec4 aabb_max = max_of(b, d, e, f, h);
+    aabb_max += max_of(aabb_max, a, c, g, i);
+    aabb_max *= 0.5;
+    aabb_max = max0(aabb_max);
 
+    vec4 over = max(max0(aabb_min - history), max0(history - aabb_max));
+    float drift_rgb = max_of(over.rgb) / max(max_of(aabb_max.rgb) + 0.05, 0.05);
+    float drift_factor = smoothstep(0.08, 0.35, max(drift_rgb, over.a));
+    float clamp_factor = max(velocity_factor, drift_factor);
+
+    if (clamp_factor > 0.05) {
         history =
-            mix(history, clamp(history, aabb_min, aabb_max), velocity_factor);
+            mix(history, clamp(history, aabb_min, aabb_max), clamp_factor);
     }
 
     // Get previous pixel age and apparent distance
@@ -347,9 +352,11 @@ void main() {
         ambient_scattering = history_data.z;
     }
 
-    float pixel_age = max0(history_data.y) * float(!disocclusion);
+    float pixel_age = max0(history_data.y) * float(!disocclusion) *
+        (1.0 - 0.5 * drift_factor);
     float history_weight =
-        clamp(1.0 - rcp(max(pixel_age, 1.0)), 0.0, 0.90);
+        clamp(1.0 - rcp(max(pixel_age, 1.0)), 0.0, 0.88) *
+        (1.0 - 0.65 * drift_factor);
 
 #ifndef TAAU
     // Offcenter rejection
