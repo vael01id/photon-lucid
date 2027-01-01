@@ -563,11 +563,7 @@ void main() {
 #ifdef CLOUD_SHADOWS
             cloud_shadows,
 #endif
-#ifdef SHADOW_SSRT
-            0.0,
-#else
             shadow_distance_fade,
-#endif
             NoL,
             NoV,
             NoH,

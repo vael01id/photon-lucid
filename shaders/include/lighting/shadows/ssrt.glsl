@@ -18,13 +18,13 @@ bool raymarch_shadow(
     out float sss_depth
 ) {
     const uint step_count = uint(SHADOW_SSRT_STEPS);
-    const float step_ratio = 1.8; // geometric sample distribution
+    const float step_ratio = 2.0; // geometric sample distribution
 
     float view_dist = length(ray_origin_view);
     // Scale thickness with distance so far Voxy hills/mountains cast solid
     // shadows without background halos, and reject depth-quantization acne
     float z_tolerance = max(10.0, view_dist * 0.05);
-    float z_bias = max(0.05, view_dist * 0.002);
+    float z_bias = max(0.05, view_dist * 0.001);
 
     vec3 ray_dir_screen = normalize(
         view_to_screen_space(
@@ -40,7 +40,7 @@ bool raymarch_shadow(
         max(abs(ray_dir_screen), eps)
     );
     ray_length =
-        min(ray_length, clamp(18.0 / max(view_dist, 1.0), 0.12, 0.30));
+        min(ray_length, clamp(12.0 / max(view_dist, 1.0), 0.08, 0.22));
 
     const float initial_step_scale = step_ratio == 1.0
         ? rcp(float(step_count))
@@ -48,7 +48,7 @@ bool raymarch_shadow(
     float step_length = ray_length * initial_step_scale;
 
     vec3 ray_pos = ray_origin_screen +
-        2.5 * length(view_pixel_size) * rcp(taau_render_scale) * ray_dir_screen;
+        1.0 * length(view_pixel_size) * rcp(taau_render_scale) * ray_dir_screen;
 
     bool hit = false;
     bool hit_after_sss = false;
@@ -130,8 +130,8 @@ float get_screen_space_shadows(
     bool has_sss,
     inout float sss_depth
 ) {
-    float light_leak_fix = get_lightmap_light_leak_prevention(skylight);
-    if (light_leak_fix <= eps) {
+    float light_shadow = get_lightmap_shadows(skylight);
+    if (light_shadow <= eps) {
         sss_depth = 0.0;
         return 0.0;
     }
@@ -206,7 +206,7 @@ float get_screen_space_shadows(
     );
 #endif
 
-    return float(!hit) * light_leak_fix;
+    return float(!hit) * light_shadow;
 }
 
 #endif // INCLUDE_LIGHTING_SHADOWS_SSRT_SHADOWS
