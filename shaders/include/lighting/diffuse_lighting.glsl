@@ -160,9 +160,10 @@ vec3 get_diffuse_lighting(
     // Sunlight/moonlight
 
 #if defined SHADOW || defined SHADOW_SSRT
+    float lod_sss_keep = mix(1.0, 0.20, clamp01(shadow_distance_fade));
     vec3 diffuse = vec3(
         lift(max0(NoL), 0.25 * rcp(SHADING_STRENGTH)) *
-        (1.0 - 0.5 * material.sss_amount)
+        (1.0 - 0.5 * material.sss_amount * lod_sss_keep)
     );
     vec3 bounced = 0.033 * (1.0 - shadows) * (1.0 - 0.1 * max0(normal.y)) *
         pow1d5(ao + eps) * pow4(light_levels.y) * BOUNCED_LIGHT_I;
@@ -191,8 +192,10 @@ vec3 get_diffuse_lighting(
     // Add SSS and diffuse
     lighting += diffuse * shadows + bounced + sss;
 #else
-    // Blend SSS and diffuse
-    lighting += mix(diffuse, sss, material.sss_amount) * shadows + bounced;
+    // Blend SSS and diffuse (keep directional NoL contrast on distant LoD foliage)
+    lighting +=
+        mix(diffuse, sss, material.sss_amount * lod_sss_keep) * shadows +
+        bounced;
 #endif
 #else
     // Simple shading for when shadows are disabled
@@ -237,8 +240,12 @@ vec3 get_diffuse_lighting(
     vec3 skylight_up = skylight;
 #endif
 
-    // Skylight SSS
-    skylight = mix(skylight, 0.5 * skylight_up * ao, material.sss_amount);
+    // Skylight SSS (keep sky SH directional shading on distant LoD foliage)
+    skylight = mix(
+        skylight,
+        0.5 * skylight_up * ao,
+        material.sss_amount * mix(1.0, 0.20, clamp01(shadow_distance_fade))
+    );
     skylight += ambient_sss * skylight_up * material.sss_amount * 2.0;
 
 #if defined WORLD_NETHER

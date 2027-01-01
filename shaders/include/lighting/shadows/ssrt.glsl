@@ -21,10 +21,10 @@ bool raymarch_shadow(
     const float step_ratio = 2.0; // geometric sample distribution
 
     float view_dist = length(ray_origin_view);
-    // Scale thickness with distance so far Voxy hills/mountains cast solid
-    // shadows without background halos, and reject depth-quantization acne
-    float z_tolerance = max(10.0, view_dist * 0.05);
-    float z_bias = max(0.05, view_dist * 0.001);
+    // Keep near/mid thickness tight so foreground trees don't stamp phantom
+    // shadows onto background canopies, while far ridges stay solid
+    float max_thickness = clamp(view_dist * 0.035, 2.5, 40.0);
+    float z_bias = max(0.08, view_dist * 0.0015);
 
     vec3 ray_dir_screen = normalize(
         view_to_screen_space(
@@ -88,7 +88,7 @@ bool raymarch_shadow(
 
         float z_diff = z_ray - z_sample;
         bool inside = depth != 0.0 && depth < dithered_pos.z &&
-            z_diff > z_bias && z_diff < 2.0 * z_tolerance;
+            z_diff > z_bias && z_diff < max_thickness;
         hit = inside || hit;
 
         if (sss_raymarch) {
@@ -140,10 +140,8 @@ float get_screen_space_shadows(
     float dither = texelFetch(noisetex, ivec2(gl_FragCoord.xy) & 511, 0).b;
     dither = r1(frameCounter, dither);
 
-    // Slightly randomise ray direction to create soft shadows (animated with TAAU)
-    vec2 hash = fract(hash2(gl_FragCoord.xy) + vec2(dither, fract(dither * 1.6180339887)));
-    vec3 ray_dir =
-        normalize(view_light_dir + 0.02 * uniform_sphere_sample(hash));
+    // No random sphere jitter: avoids speckled shadow halos on distant foliage
+    vec3 ray_dir = view_light_dir;
 
 #ifdef LOD_MOD_ACTIVE
     // Which depth map to raymarch depends on distance
