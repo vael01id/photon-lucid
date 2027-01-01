@@ -346,19 +346,6 @@ void main() {
         vec3 flat_normal = decode_unit_vector(data[2]);
         vec2 light_levels = data[3];
 
-#ifdef LOD_MOD_ACTIVE
-        // Subtle world-anchored 1-block micro-detail breaks up coarse distant LOD quads
-        if (is_lod && material_mask == 0u) {
-            float lod_dist = length(position_scene);
-            float detail_fade = smoothstep(140.0, 320.0, lod_dist) *
-                (1.0 - smoothstep(1100.0, 2000.0, lod_dist));
-            if (detail_fade > eps) {
-                float grain = hash1(floor(position_world)) - 0.5;
-                albedo *= 1.0 + grain * (0.11 * detail_fade);
-            }
-        }
-#endif
-
 #if !defined USE_SEPARATE_ENTITY_DRAWS
         uint overlay_id = uint(255.0 * overlays.a);
         albedo = overlay_id == 0u ? albedo + overlays.rgb

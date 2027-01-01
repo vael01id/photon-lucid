@@ -368,10 +368,10 @@ void main() {
 
     alpha *= pow(max0(confidence), TAAU_CONFIDENCE_REJECTION);
     alpha *= 1.0 - TAAU_FLICKER_REDUCTION * flicker_reduction;
-    // Responsive near-field floor kills F5/entity ghosting while distant terrain stays stable
+    // Keep near-field responsive (no F5/entity ghosting) while letting far Voxy terrain converge
     float responsive_floor = history_clipped
-        ? mix(0.65, 0.25, distance_factor)
-        : mix(0.45, 0.12, distance_factor);
+        ? mix(0.65, 0.10, distance_factor)
+        : mix(0.45, 0.04, distance_factor);
     alpha = max(alpha, responsive_floor);
 #endif
 
