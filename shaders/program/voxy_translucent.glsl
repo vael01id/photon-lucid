@@ -137,7 +137,11 @@ void voxy_emitFragment(VoxyFragmentParameters parameters) {
     // Get light colors
 
     light_color = texelFetch(colortex4, ivec2(191, 0), 0).rgb;
+#if defined WORLD_OVERWORLD && defined SH_SKYLIGHT
+    ambient_color = texelFetch(colortex4, ivec2(191, 11), 0).rgb;
+#else
     ambient_color = texelFetch(colortex4, ivec2(191, 1), 0).rgb;
+#endif
 
     // Get base properties
 
@@ -223,11 +227,11 @@ void voxy_emitFragment(VoxyFragmentParameters parameters) {
 
     vec3 shadows = vec3(pow8(parameters.lightMap.y)); // Fake shadow
 #define sss_depth 0.0
-#define shadow_distance_fade 0.0
+// Voxy LoDs start at far/shadowDistance, so match gbuffers_all_translucent's faded state
+#define shadow_distance_fade 1.0
 
 #ifdef CLOUD_SHADOWS
     float cloud_shadows = get_cloud_shadows(colortex8, pos_scene);
-    shadows *= cloud_shadows;
 #endif
 
     // Premultiplied alpha to match voxy.json blending ("ONE ONE_MINUS_SRC_ALPHA")
