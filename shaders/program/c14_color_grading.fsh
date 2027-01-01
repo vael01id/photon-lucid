@@ -37,6 +37,7 @@ uniform float frameTimeCounter;
 uniform float biome_cave;
 uniform float time_noon;
 uniform float eye_skylight;
+uniform float rainStrength;
 
 uniform vec2 view_pixel_size;
 
@@ -202,7 +203,7 @@ void main() {
     scene_color =
         mix(fog_bloom,
             scene_color,
-            pow(fog_transmittance, BLOOMY_FOG_INTENSITY));
+            pow(fog_transmittance, BLOOMY_FOG_INTENSITY * (1.0 + 1.0 * rainStrength)));
 #endif
 #endif
 

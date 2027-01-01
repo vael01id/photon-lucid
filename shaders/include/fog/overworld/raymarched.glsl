@@ -27,9 +27,9 @@ float eclipse_fog_density(vec3 world_pos) {
     float med_grad = exp2(-0.06 * h);
     float high_grad = exp2(-0.001 * h);
 
-    // Subtle ground + rain mist (keeps distant mountains crisp, no sea-level bright pool)
-    float rain_fog = (high_grad * 0.0060 + med_grad * 0.012) * rainStrength * 0.15;
-    float base_mist = low_grad * 0.0020 * (1.0 - 0.3 * rainStrength);
+    // Eclipse low/mid-altitude rain mist lets descending shafts reach river, forest, and lake
+    float rain_fog = (high_grad * 0.012 + med_grad * 0.35) * rainStrength * 0.15;
+    float base_mist = low_grad * 0.0025 * (1.0 - 0.3 * rainStrength);
 
 #ifdef AIR_FOG_CLOUDY_NOISE
     const vec2 wind = 0.0003 * vec2(1.0, 0.7);
@@ -89,7 +89,9 @@ mat2x3 raymarch_air_fog(
     float dd_scale = log(exp_factor) * inv_steps * rcp(exp_factor - 1.0);
 
     float LoV = dot(world_dir, light_dir);
-    float sun_phase = eclipse_fog_phase(LoV) * 5.0;
+    // Broad secondary Mie lobe in rain mist matches Eclipse's panoramic off-axis river/lake shafts
+    float broad_phase = henyey_greenstein_phase(LoV, 0.45);
+    float sun_phase = eclipse_fog_phase(LoV) * 5.0 + broad_phase * 2.5 * rainStrength;
     float sky_phase = 0.5 + pow(1.0 - sqr(1.0 - clamp01(world_dir.y * 0.5 + 0.5)), 5.0) * 2.0;
     float ray_l = eclipse_rayleigh_phase(LoV);
 
@@ -107,7 +109,7 @@ mat2x3 raymarch_air_fog(
         return mat2x3(vec3(0.0), vec3(1.0));
     }
 
-    vec3 direct_color = light_color * mix(1.0, 0.72, rainStrength) * sun_phase;
+    vec3 direct_color = light_color * sun_phase;
     vec3 indirect_fog = ambient_color * sky_phase;
 
     vec3 scattering = vec3(0.0);
@@ -176,16 +178,14 @@ mat2x3 raymarch_air_fog(
 #endif
 
 #if defined CLOUD_SHADOWS && !defined PROGRAM_DEFERRED0
-        // Carve clean godray beams through cloud gaps (1 cached fetch/step)
-        float c_shadow_raw = get_cloud_shadows(colortex8, world_pos - cameraPosition);
-        float c_shadow = smoothstep(0.18, 0.85, c_shadow_raw);
-        shadow *= c_shadow;
+        // Carve crisp Eclipse-style shafts through cumulus breaks (1 cached fetch/step)
+        shadow *= get_cloud_shaft_shadow(colortex8, world_pos - cameraPosition);
 #endif
 
-        // 1. Main low/rain fog (controls transmittance so valleys stay crisp)
+        // 1. Main low/rain fog (carries descending sunlit shafts onto terrain/water)
         float fog_density = eclipse_fog_density(world_pos) * in_a_cave;
         float fog_trans = exp(-fog_density * step_dl);
-        vec3 main_light = direct_color * shadow + indirect_fog * 0.06;
+        vec3 main_light = direct_color * shadow + indirect_fog * 0.08;
         scattering += (main_light - main_light * fog_trans) * total_absorbance;
 
         total_absorbance *= mix(1.0, fog_trans, cube(sky_vis));
@@ -209,8 +209,8 @@ mat2x3 raymarch_air_fog(
 
         vec3 atm_trans = exp(-(rL + m) * step_dl);
         vec3 atm_src = (
-            direct_color * shadow * (ray_l * rL + sun_phase * m * 0.55) +
-            ambient_color * (rL + m) * (0.01 + 0.99 * cube(sky_vis)) * 0.16
+            direct_color * shadow * (ray_l * rL + sun_phase * m) +
+            ambient_color * (rL + m) * (0.01 + 0.99 * cube(sky_vis)) * 0.18
         ) * in_a_cave;
         scattering += (atm_src - atm_src * atm_trans) / (rL + m + 1e-6) * atm_absorbance;
 

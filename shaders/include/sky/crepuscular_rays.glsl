@@ -59,7 +59,7 @@ vec4 draw_crepuscular_rays(
     }
 
     float horizon_fade = smoothstep(-0.02, 0.06, ray_direction_world.y);
-    float rain_fade = mix(1.0, 0.35, smoothstep(0.0, 0.8, rainStrength));
+    float rain_fade = mix(1.0, 0.65, smoothstep(0.0, 0.8, rainStrength));
     if (horizon_fade <= eps) {
         return vec4(vec3(0.0), 1.0);
     }
@@ -95,14 +95,11 @@ vec4 draw_crepuscular_rays(
 
         float d = step_length * (float(i) + dither);
 
-        float cloud_shadow =
-            dot(texture(
-                    cloud_shadow_map,
-                    shadow_view_to_cloud_shadow_space(ray_position_shadow)
-
-                )
-                    .xy,
-                vec2(0.5));
+        float c_cum = texture(
+            cloud_shadow_map,
+            shadow_view_to_cloud_shadow_space(ray_position_shadow)
+        ).y;
+        float cloud_shadow = cloud_cumulus_gap(c_cum);
         float a = linear_step(
             sqr(planet_radius - underground_light_fade_distance),
             sqr(planet_radius),

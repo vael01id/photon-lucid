@@ -32,6 +32,39 @@ vec3 unproject_cloud_shadow_map(vec2 cloud_shadow_pos) {
     return transform(shadowModelViewInverse, shadow_view_pos);
 }
 
+float cloud_cumulus_gap(float c_cum) {
+    // Undo render_cloud_shadow_map's slant path exp(-tau/sin(sun_el)) so cloud
+    // openings stay high-contrast and consistent across sun elevations in rain
+    float c_vert = pow(max(c_cum, 1e-4), clamp(light_dir.y, 0.12, 1.0));
+    float rain_adapt = smoothstep(0.0, 0.35, rainStrength);
+    float lo = mix(0.35, 0.22, rain_adapt);
+    float hi = mix(0.85, 0.52, rain_adapt);
+    return smoothstep(lo, hi, c_vert);
+}
+
+float get_cloud_shaft_shadow(sampler2D cloud_shadow_map, vec3 scene_pos) {
+#ifndef CLOUD_SHADOWS
+    return 1.0;
+#else
+    vec2 cloud_shadow_pos = project_cloud_shadow_map(scene_pos) *
+        vec2(cloud_shadow_res) / vec2(textureSize(cloud_shadow_map, 0));
+
+    if (clamp01(cloud_shadow_pos) != cloud_shadow_pos) {
+        return 1.0;
+    }
+
+    float r =
+        planet_radius + (scene_pos.y + eyeAltitude - SEA_LEVEL) * CLOUDS_SCALE;
+    float altitude_fraction =
+        linear_step(clouds_cumulus_radius, clouds_cumulus_top_radius, r);
+    float cloud_shadow_fade =
+        smoothstep(0.05, 0.15, light_dir.y) * clamp01(1.0 - altitude_fraction);
+
+    float c_cum = textureLod(cloud_shadow_map, cloud_shadow_pos, 0.0).y;
+    return mix(1.0, cloud_cumulus_gap(c_cum), cloud_shadow_fade);
+#endif
+}
+
 float get_cloud_shadows(sampler2D cloud_shadow_map, vec3 scene_pos) {
 #ifndef CLOUD_SHADOWS
     return 1.0;
@@ -53,7 +86,10 @@ float get_cloud_shadows(sampler2D cloud_shadow_map, vec3 scene_pos) {
     float cloud_shadow_fade =
         smoothstep(0.05, 0.15, light_dir.y) * clamp01(1.0 - altitude_fraction);
 
-    float cloud_shadow = textureLod(cloud_shadow_map, cloud_shadow_pos, 0.0).x;
+    vec2 cs_sample = textureLod(cloud_shadow_map, cloud_shadow_pos, 0.0).xy;
+    float cloud_shadow = cs_sample.x;
+    // During rain, lock terrain sunlit clearings to the same cumulus gaps as godray shafts
+    cloud_shadow = mix(cloud_shadow, cloud_cumulus_gap(cs_sample.y), rainStrength * 0.85);
     cloud_shadow = cloud_shadow * cloud_shadow_fade + (1.0 - cloud_shadow_fade);
 
     return cloud_shadow * CLOUD_SHADOWS_INTENSITY +

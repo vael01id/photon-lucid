@@ -278,7 +278,8 @@ void main() {
             );
             float prev_lum = dot(prev_scat, vec3(luminance_weights_rec2020));
             float curr_lum = dot(fog_scattering, vec3(luminance_weights_rec2020));
-            if (abs(prev_lum - curr_lum) > max(curr_lum * 0.65, 0.03)) {
+            // Only snap-reset on genuine depth/silhouette jumps, not normal VL beam dither
+            if (abs(prev_lum - curr_lum) > max(max(prev_lum, curr_lum) * 0.90, 0.35)) {
                 alpha = max(alpha, 0.85);
             }
             fog_scattering = mix(prev_scat, fog_scattering, alpha);
