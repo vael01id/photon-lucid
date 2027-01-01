@@ -506,10 +506,16 @@ void main() {
             );
 #endif
 
-            // Calculate distant shadows
-            if (shadow_distance_fade >= eps) {
+            // Seamless Eclipse-style SSRT across both shadow map & Voxy LODs
 #ifdef SHADOW_SSRT
-                shadow_distant = get_screen_space_shadows(
+            float ssrt_shadow = 1.0;
+            bool need_ssrt =
+                (shadow_distance_fade >= 1.0 - eps ? NoL > 1e-3 : true) &&
+                (shadow_distance_fade >= eps || max_of(shadow_near) > eps);
+            if (need_ssrt) {
+                bool ssrt_sss =
+                    material.sss_amount > eps && shadow_distance_fade < 1.0 - eps;
+                ssrt_shadow = get_screen_space_shadows(
                     uv,
                     position_view,
                     depth,
@@ -517,18 +523,24 @@ void main() {
                     depth_lod,
 #endif
                     light_levels.y,
-                    material.sss_amount > eps,
+                    ssrt_sss,
                     sss_depth_distant
                 );
+            }
+
+            shadows =
+                mix(shadow_near, vec3(1.0), clamp01(shadow_distance_fade)) *
+                ssrt_shadow;
 #else
+            if (shadow_distance_fade >= eps) {
                 shadow_distant = get_lightmap_shadows(light_levels.y);
-#endif
             }
 
             shadows =
                 mix(shadow_near,
                     vec3(shadow_distant),
                     clamp01(shadow_distance_fade));
+#endif
 
             sss_depth =
                 mix(sss_depth_near,

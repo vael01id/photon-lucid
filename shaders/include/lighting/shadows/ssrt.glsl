@@ -10,6 +10,8 @@ bool raymarch_shadow(
     sampler2D depth_sampler,
     mat4 projection_matrix,
     mat4 projection_matrix_inverse,
+    float z_near,
+    float z_far,
     vec3 ray_origin_screen,
     vec3 ray_origin_view,
     vec3 ray_dir_view,
@@ -18,37 +20,27 @@ bool raymarch_shadow(
     out float sss_depth
 ) {
     const uint step_count = uint(SHADOW_SSRT_STEPS);
-    const float step_ratio = 2.0; // geometric sample distribution
 
-    float view_dist = length(ray_origin_view);
-    // Keep near/mid thickness tight so foreground trees don't stamp phantom
-    // shadows onto background canopies, while far ridges stay solid
-    float max_thickness = clamp(view_dist * 0.035, 2.5, 40.0);
-    float z_bias = max(0.08, view_dist * 0.0015);
+    // Prevent ray from crossing behind the camera near plane (Eclipse SSRT_Shadows)
+    float max_dist = z_far * 1.7320508;
+    float ray_length =
+        (ray_origin_view.z + ray_dir_view.z * max_dist > -z_near)
+            ? (-z_near - ray_origin_view.z) / max(ray_dir_view.z, eps)
+            : max_dist;
 
-    vec3 ray_dir_screen = normalize(
+    // Uniform fixed screen-space step matching Eclipse's ~0.048 screen reach
+    // (16 * 6 * 0.0005) scaled evenly across SHADOW_SSRT_STEPS
+    vec3 ray_step =
         view_to_screen_space(
             projection_matrix,
-            ray_origin_view + ray_dir_view,
+            ray_origin_view + ray_dir_view * ray_length,
             true
         ) -
-        ray_origin_screen
-    );
+        ray_origin_screen;
+    float step_denom = max(max(abs(ray_step.x), abs(ray_step.y)) / 0.0005, 400.0);
+    ray_step *= (96.0 / float(step_count)) / step_denom;
 
-    float ray_length = min_of(
-        abs(sign(ray_dir_screen) - ray_origin_screen) /
-        max(abs(ray_dir_screen), eps)
-    );
-    ray_length =
-        min(ray_length, clamp(12.0 / max(view_dist, 1.0), 0.08, 0.22));
-
-    const float initial_step_scale = step_ratio == 1.0
-        ? rcp(float(step_count))
-        : (step_ratio - 1.0) / (pow(step_ratio, float(step_count)) - 1.0);
-    float step_length = ray_length * initial_step_scale;
-
-    vec3 ray_pos = ray_origin_screen +
-        1.0 * length(view_pixel_size) * rcp(taau_render_scale) * ray_dir_screen;
+    vec3 ray_pos = ray_origin_screen + ray_step * (0.3 + dither);
 
     bool hit = false;
     bool hit_after_sss = false;
@@ -56,53 +48,56 @@ bool raymarch_shadow(
     vec3 exit_pos = ray_origin_screen;
     ivec2 max_depth_texel = textureSize(depth_sampler, 0) - 1;
     vec2 depth_tex_size = vec2(max_depth_texel + 1);
+    float inv_far = rcp(max(z_far, 1.0));
 
-    for (uint i = 0u; i < step_count; ++i) {
-        vec3 ray_step = ray_dir_screen * step_length;
-        step_length *= step_ratio;
-        vec3 dithered_pos = ray_pos + dither * ray_step;
-        ray_pos += ray_step;
-
+    for (uint i = 0u; i < step_count; ++i, ray_pos += ray_step) {
 #ifdef LOD_MOD_ACTIVE
-        if (dithered_pos.z < 0.0) {
+        if (ray_pos.z < 0.0) {
             continue;
         }
 #endif
-        if (clamp01(dithered_pos) != dithered_pos) {
+        if (clamp01(ray_pos.xy) != ray_pos.xy || ray_pos.z >= 1.0) {
             break;
         }
 
         ivec2 depth_texel = clamp(
-            ivec2(dithered_pos.xy * depth_tex_size),
+            ivec2(ray_pos.xy * depth_tex_size),
             ivec2(0),
             max_depth_texel
         );
         float depth = texelFetch(depth_sampler, depth_texel, 0).x;
 
-        float z_ray = screen_to_view_space_depth(
-            projection_matrix_inverse,
-            dithered_pos.z
-        );
-        float z_sample =
-            screen_to_view_space_depth(projection_matrix_inverse, depth);
+        if (depth != 0.0 && depth < ray_pos.z) {
+            float z_ray = screen_to_view_space_depth(
+                projection_matrix_inverse,
+                ray_pos.z
+            );
+            float z_sample =
+                screen_to_view_space_depth(projection_matrix_inverse, depth);
 
-        float z_diff = z_ray - z_sample;
-        bool inside = depth != 0.0 && depth < dithered_pos.z &&
-            z_diff > z_bias && z_diff < max_thickness;
-        hit = inside || hit;
+            float z_diff = z_ray - z_sample;
+            float z_bias = max(0.06, z_ray * 0.0012);
+            float z_norm = max0(z_ray * inv_far);
+            float rel_dist = z_diff / max(z_ray, eps);
+            // Normalized relative thickness test from Eclipse SSRT_Shadows
+            bool inside =
+                z_diff > z_bias && rel_dist < 0.035 / (1.0 + z_norm);
+            hit = inside || hit;
 
-        if (sss_raymarch) {
-            if (!inside) {
-                exit_pos = dithered_pos;
-                sss_raymarch = false;
+            if (sss_raymarch) {
+                if (!inside) {
+                    exit_pos = ray_pos;
+                    sss_raymarch = false;
+                }
+            } else {
+                hit_after_sss = inside || hit_after_sss;
+                if (hit) {
+                    break;
+                }
             }
-        }
-
-        else {
-            hit_after_sss = inside || hit_after_sss;
-            if (hit) {
-                break;
-            }
+        } else if (sss_raymarch) {
+            exit_pos = ray_pos;
+            sss_raymarch = false;
         }
     }
 
@@ -130,8 +125,8 @@ float get_screen_space_shadows(
     bool has_sss,
     inout float sss_depth
 ) {
-    float light_shadow = get_lightmap_shadows(skylight);
-    if (light_shadow <= eps) {
+    float light_leak_fix = get_lightmap_light_leak_prevention(skylight);
+    if (light_leak_fix <= eps) {
         sss_depth = 0.0;
         return 0.0;
     }
@@ -166,6 +161,8 @@ float get_screen_space_shadows(
             combined_depth_tex,
             combined_projection_matrix,
             combined_projection_matrix_inverse,
+            combined_near,
+            combined_far,
             vec3(position_screen_xy, depth),
             position_view,
             ray_dir,
@@ -175,9 +172,11 @@ float get_screen_space_shadows(
         );
     } else {
         hit = raymarch_shadow(
-            lod_depth_tex,
+            lod_depth_tex_solid,
             lod_projection_matrix,
             lod_projection_matrix_inverse,
+            combined_near,
+            combined_far,
             vec3(position_screen_xy, depth_lod),
             screen_to_view_space(
                 lod_projection_matrix_inverse,
@@ -195,6 +194,8 @@ float get_screen_space_shadows(
         depthtex1,
         gbufferProjection,
         gbufferProjectionInverse,
+        near,
+        far * 4.0,
         vec3(position_screen_xy, depth),
         position_view,
         view_light_dir,
@@ -204,7 +205,7 @@ float get_screen_space_shadows(
     );
 #endif
 
-    return float(!hit) * light_shadow;
+    return float(!hit) * light_leak_fix;
 }
 
 #endif // INCLUDE_LIGHTING_SHADOWS_SSRT_SHADOWS

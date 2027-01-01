@@ -160,7 +160,7 @@ vec3 get_diffuse_lighting(
     // Sunlight/moonlight
 
 #if defined SHADOW || defined SHADOW_SSRT
-    float lod_sss_keep = mix(1.0, 0.20, clamp01(shadow_distance_fade));
+    float lod_sss_keep = 1.0 - clamp01(shadow_distance_fade);
     vec3 diffuse = vec3(
         lift(max0(NoL), 0.25 * rcp(SHADING_STRENGTH)) *
         (1.0 - 0.5 * material.sss_amount * lod_sss_keep)
@@ -244,7 +244,7 @@ vec3 get_diffuse_lighting(
     skylight = mix(
         skylight,
         0.5 * skylight_up * ao,
-        material.sss_amount * mix(1.0, 0.20, clamp01(shadow_distance_fade))
+        material.sss_amount * (1.0 - clamp01(shadow_distance_fade))
     );
     skylight += ambient_sss * skylight_up * material.sss_amount * 2.0;
 
