@@ -46,7 +46,7 @@ float border_fog(vec3 scene_pos, vec3 world_dir) {
     fog = exp2(-8.0 * pow8(fog));
 #else
     float fog = length(scene_pos.xz) / float(lod_render_distance);
-    fog = exp2(-2.4 * sqr(fog));
+    fog = exp2(-5.5 * sqr(cube(fog)));
 #endif
 
 #if defined WORLD_OVERWORLD || defined WORLD_END

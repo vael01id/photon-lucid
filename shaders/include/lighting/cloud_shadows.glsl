@@ -32,14 +32,12 @@ vec3 unproject_cloud_shadow_map(vec2 cloud_shadow_pos) {
     return transform(shadowModelViewInverse, shadow_view_pos);
 }
 
-float cloud_cumulus_gap(float c_cum) {
-    // Undo render_cloud_shadow_map's slant path exp(-tau/sin(sun_el)) so cloud
-    // openings stay high-contrast and consistent across sun elevations in rain
-    float c_vert = pow(max(c_cum, 1e-4), clamp(light_dir.y, 0.12, 1.0));
+float cloud_cumulus_gap(float c_vert) {
+    // colortex8.y stores vertical (un-slanted) all-layer transmittance (cumulus * altocumulus * cirrus)
+    // so godrays and terrain clearings follow the uppermost cloud openings across sun elevations
     float rain_adapt = smoothstep(0.0, 0.35, rainStrength);
-    // Keep dark storm corridors (<0.24) and razor-distinct bright openings (>0.40)
-    float lo = mix(0.38, 0.24, rain_adapt);
-    float hi = mix(0.85, 0.40, rain_adapt);
+    float lo = mix(0.38, 0.19, rain_adapt);
+    float hi = mix(0.85, 0.34, rain_adapt);
     return smoothstep(lo, hi, c_vert);
 }
 
@@ -119,7 +117,6 @@ vec2 render_cloud_shadow_map(vec2 uv) {
     vec3 pos;
     float t, density, extinction_coeff;
     float shadow = 1.0;
-    float shadow_cumulus_only = 1.0;
     float distance_fade;
     float distance_fade_strength = 0.00000001 * pulse(light_dir.y, -0.01, 0.2);
 
@@ -137,7 +134,6 @@ vec2 render_cloud_shadow_map(vec2 uv) {
     shadow *=
         exp(-1.00 * distance_fade * extinction_coeff *
             clouds_cumulus_thickness * rcp(abs(light_dir.y) + eps) * density);
-    shadow_cumulus_only = shadow;
 #endif
 
 #ifdef CLOUDS_ALTOCUMULUS
@@ -170,7 +166,9 @@ vec2 render_cloud_shadow_map(vec2 uv) {
         0.5;
 #endif
 
-    return vec2(shadow, shadow_cumulus_only);
+    // Store un-slanted all-layer transmittance in .y for full 8-bit precision & 0 per-step pow()
+    float shadow_all_vert = pow(max(shadow, 1e-4), clamp(light_dir.y, 0.12, 1.0));
+    return vec2(shadow, shadow_all_vert);
 }
 #endif
 #endif // INCLUDE_LIGHTING_CLOUD_SHADOWS

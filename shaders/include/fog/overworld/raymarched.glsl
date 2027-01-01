@@ -90,8 +90,8 @@ mat2x3 raymarch_air_fog(
 
     float LoV = dot(world_dir, light_dir);
     float phase_beam = min(
-        eclipse_fog_phase(LoV) * 2.8 + 0.35 * henyey_greenstein_phase(LoV, 0.62),
-        2.8
+        eclipse_fog_phase(LoV) * 2.2 + 0.28 * henyey_greenstein_phase(LoV, 0.65),
+        2.2
     );
     float sky_phase = 0.5 + pow(1.0 - sqr(1.0 - clamp01(world_dir.y * 0.5 + 0.5)), 5.0) * 2.0;
 
@@ -110,12 +110,13 @@ mat2x3 raymarch_air_fog(
     beam_color = mix(
         beam_color,
         vec3(dot(beam_color, vec3(luminance_weights_rec2020))),
-        0.35 * rainStrength
+        0.65 * rainStrength
     );
     // Subtle cool-blue aerial haze keeps dark valleys atmospheric without washing into white fog
     const vec3 rayleigh_tint = vec3(0.45, 0.72, 1.0);
 
     vec3 scattering = vec3(0.0);
+    vec3 beam_scat = vec3(0.0);
     float total_absorbance = 1.0;
 
 #if defined SHADOW && !defined PROGRAM_DEFERRED0
@@ -203,11 +204,16 @@ mat2x3 raymarch_air_fog(
         );
         float sky_beam_fade = sky ? smoothstep(950.0, 220.0, t) : 1.0;
         float shaft_h = exp2(-max0(world_pos.y - SEA_LEVEL) * rcp(220.0));
-        float shaft_sigma = shaft_h * (0.0022 + 0.0085 * rainStrength) *
+        float shaft_sigma = shaft_h * (0.0020 + 0.0068 * rainStrength) *
             OVERWORLD_FOG_INTENSITY * planet_volume * sky_beam_fade * in_a_cave;
         float shaft_abs = 1.0 - exp(-shaft_sigma * step_dl);
-        scattering += beam_color * shadow * shaft_abs * total_absorbance;
+        beam_scat += beam_color * shadow * shaft_abs * total_absorbance;
     }
+
+    // Soft-shoulder cap keeps wide cloud openings silky instead of blowing out white
+    float beam_lum = dot(beam_scat, vec3(luminance_weights_rec2020));
+    float beam_cap = mix(0.28, 0.38, rainStrength);
+    scattering += beam_scat * rcp(1.0 + beam_lum * rcp(beam_cap));
 
     // Subtle warm horizon lift at sunrise/sunset
     float evening_glow =
