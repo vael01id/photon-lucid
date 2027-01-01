@@ -20,8 +20,7 @@ vec4 draw_crepuscular_rays(
     // Allow volume to extend indefinitely into planet
     const float volume_inner_radius = 1.0;
 #endif
-    const float volume_outer_radius =
-        clouds_cumulus_radius + clouds_cumulus_thickness * 0.5;
+    const float volume_outer_radius = clouds_cumulus_radius;
     vec3 extinction_coeff = 2.0 *
         dampen(clouds_params.crepuscular_rays_amount) *
         (50.0 * air_rayleigh_coefficient + 400.0 * air_mie_coefficient) *
@@ -107,7 +106,7 @@ vec4 draw_crepuscular_rays(
         );
         float b = 1.0 - exp2(-0.002 * d);
 
-        scattering += cube(cloud_shadow) * transmittance * a * b;
+        scattering += sqr(cloud_shadow) * transmittance * a * b;
         transmittance *= step_transmittance;
     }
 
@@ -133,7 +132,8 @@ vec4 draw_crepuscular_rays(
 
     scattering *= scattering_coeff * step_transmitted_fraction * light_color *
         step_length * clouds_params.crepuscular_rays_amount * horizon_fade * rain_fade;
-    scattering *= (6.0 * CREPUSCULAR_RAYS_INTENSITY) * phase;
+    scattering *= (4.5 * CREPUSCULAR_RAYS_INTENSITY) * phase;
+    scattering *= rcp(1.0 + dot(scattering, vec3(luminance_weights_rec2020)) * 2.0);
     transmittance = mix(
         vec3(1.0),
         transmittance,

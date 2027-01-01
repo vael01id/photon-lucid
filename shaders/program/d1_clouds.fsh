@@ -220,14 +220,19 @@ void main() {
     // Crepuscular rays
 
 #if defined CREPUSCULAR_RAYS && !defined BLOCKY_CLOUDS
-    vec4 crepuscular_rays = draw_crepuscular_rays(
-        colortex8,
-        ray_dir,
-        distance_to_terrain > 0.0,
-        dither
-    );
-    clouds *= crepuscular_rays.w;
-    clouds.rgb += crepuscular_rays.xyz;
+    // Occlude behind opaque cumulus lobes & skip loop completely under thick storm decks
+    float ray_vis = smoothstep(0.06, 0.55, clouds.w);
+    if (ray_vis > 0.005) {
+        vec4 crepuscular_rays = draw_crepuscular_rays(
+            colortex8,
+            ray_dir,
+            distance_to_terrain > 0.0,
+            0.5
+        );
+        crepuscular_rays.xyz *= ray_vis;
+        clouds *= mix(1.0, crepuscular_rays.w, ray_vis);
+        clouds.rgb += crepuscular_rays.xyz;
+    }
 #endif
 
     // Aurora

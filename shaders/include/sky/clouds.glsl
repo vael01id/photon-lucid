@@ -10,7 +10,7 @@
 bool clouds_early_exit(CloudsResult result, float r, float layer_radius) {
     bool has_congestus = clouds_params.cumulus_congestus_blend > eps;
 
-    return result.transmittance < 1e-3 && r < layer_radius &&
+    return result.transmittance < 0.03 && r < layer_radius &&
         (result.apparent_distance < clouds_cumulus_congestus_distance ||
          !has_congestus);
 }

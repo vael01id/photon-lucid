@@ -128,61 +128,72 @@ mat2x3 raymarch_air_fog(
         float t = d * vl_length;
         float step_dl = max(vl_length * p_d * dd_scale * 0.125, eps);
         vec3 world_pos = world_start_pos + world_dir * t;
-        vec3 shadow_pos = shadow_start_pos + shadow_dir * t;
-        vec3 shadow_screen_pos = distort_shadow_space(shadow_pos) * 0.5 + 0.5;
+#if defined CLOUD_SHADOWS && !defined PROGRAM_DEFERRED0
+        // Check cached cloud map first: skips shadow distortion + shadowtex1 + exp on ~89% of rain steps
+        float shadow_val = get_cloud_shaft_shadow(colortex8, world_pos - cameraPosition);
+#else
+        float shadow_val = 1.0;
+#endif
 
 #if defined SHADOW && !defined PROGRAM_DEFERRED0
-        vec2 edge_dist = min(shadow_screen_pos.xy, 1.0 - shadow_screen_pos.xy);
-        float z_fade = smoothstep(0.0, 0.08, shadow_screen_pos.z) *
-            smoothstep(0.0, 0.08, 1.0 - shadow_screen_pos.z);
-        float shadow_bounds_fade =
-            smoothstep(0.0, 0.12, min(edge_dist.x, edge_dist.y)) * z_fade;
-        bool in_shadow_bounds = shadow_bounds_fade > eps;
 #ifdef AIR_FOG_COLORED_LIGHT_SHAFTS
-        vec3 shadow = vec3(1.0);
-        if (in_shadow_bounds) {
-            ivec2 shadow_texel = clamp(
-                ivec2(shadow_screen_pos.xy * shadowMapResolution * MC_SHADOW_QUALITY),
-                ivec2(0),
-                ivec2(max_shadow_texel)
-            );
-            float depth0 = texelFetch(shadowtex0, shadow_texel, 0).x;
-            float depth1 = texelFetch(shadowtex1, shadow_texel, 0).x;
-            vec3 color =
-                clamp01(texelFetch(shadowcolor0, shadow_texel, 0).rgb * 4.0);
-            float color_weight =
-                step(depth0, shadow_screen_pos.z) * step(eps, max_of(color));
+        vec3 shadow = vec3(shadow_val);
+        if (shadow_val > 0.002) {
+            vec3 shadow_pos = shadow_start_pos + shadow_dir * t;
+            vec3 shadow_screen_pos = distort_shadow_space(shadow_pos) * 0.5 + 0.5;
+            vec2 edge_dist = min(shadow_screen_pos.xy, 1.0 - shadow_screen_pos.xy);
+            float z_fade = smoothstep(0.0, 0.08, shadow_screen_pos.z) *
+                smoothstep(0.0, 0.08, 1.0 - shadow_screen_pos.z);
+            float shadow_bounds_fade =
+                smoothstep(0.0, 0.12, min(edge_dist.x, edge_dist.y)) * z_fade;
+            if (shadow_bounds_fade > eps) {
+                ivec2 shadow_texel = clamp(
+                    ivec2(shadow_screen_pos.xy * shadowMapResolution * MC_SHADOW_QUALITY),
+                    ivec2(0),
+                    ivec2(max_shadow_texel)
+                );
+                float depth0 = texelFetch(shadowtex0, shadow_texel, 0).x;
+                float depth1 = texelFetch(shadowtex1, shadow_texel, 0).x;
+                vec3 color =
+                    clamp01(texelFetch(shadowcolor0, shadow_texel, 0).rgb * 4.0);
+                float color_weight =
+                    step(depth0, shadow_screen_pos.z) * step(eps, max_of(color));
 
-            color = color * color_weight + (1.0 - color_weight);
-            shadow = mix(
-                vec3(1.0),
-                step(shadow_screen_pos.z, depth1) * color,
-                shadow_bounds_fade
-            );
+                color = color * color_weight + (1.0 - color_weight);
+                shadow *= mix(
+                    vec3(1.0),
+                    step(shadow_screen_pos.z, depth1) * color,
+                    shadow_bounds_fade
+                );
+            }
         }
 #else
-        float shadow = 1.0;
-        if (in_shadow_bounds) {
-            ivec2 shadow_texel = clamp(
-                ivec2(shadow_screen_pos.xy * shadowMapResolution * MC_SHADOW_QUALITY),
-                ivec2(0),
-                ivec2(max_shadow_texel)
-            );
-            float depth1 = texelFetch(shadowtex1, shadow_texel, 0).x;
-            shadow = mix(
-                1.0,
-                step(shadow_screen_pos.z, depth1),
-                shadow_bounds_fade
-            );
+        float shadow = shadow_val;
+        if (shadow_val > 0.002) {
+            vec3 shadow_pos = shadow_start_pos + shadow_dir * t;
+            vec3 shadow_screen_pos = distort_shadow_space(shadow_pos) * 0.5 + 0.5;
+            vec2 edge_dist = min(shadow_screen_pos.xy, 1.0 - shadow_screen_pos.xy);
+            float z_fade = smoothstep(0.0, 0.08, shadow_screen_pos.z) *
+                smoothstep(0.0, 0.08, 1.0 - shadow_screen_pos.z);
+            float shadow_bounds_fade =
+                smoothstep(0.0, 0.12, min(edge_dist.x, edge_dist.y)) * z_fade;
+            if (shadow_bounds_fade > eps) {
+                ivec2 shadow_texel = clamp(
+                    ivec2(shadow_screen_pos.xy * shadowMapResolution * MC_SHADOW_QUALITY),
+                    ivec2(0),
+                    ivec2(max_shadow_texel)
+                );
+                float depth1 = texelFetch(shadowtex1, shadow_texel, 0).x;
+                shadow *= mix(
+                    1.0,
+                    step(shadow_screen_pos.z, depth1),
+                    shadow_bounds_fade
+                );
+            }
         }
 #endif
 #else
-        float shadow = 1.0;
-#endif
-
-#if defined CLOUD_SHADOWS && !defined PROGRAM_DEFERRED0
-        // Carve crisp Eclipse-style shafts through cumulus breaks (1 cached fetch/step)
-        shadow *= get_cloud_shaft_shadow(colortex8, world_pos - cameraPosition);
+        float shadow = shadow_val;
 #endif
 
         // 1. Light ambient mist controls transmittance (mountains stay dark and crisp)
@@ -197,17 +208,19 @@ mat2x3 raymarch_air_fog(
         }
 
         // 2. Purely-additive shadow-carved godray ribbons (0.0 in storm shadows -> high contrast)
-        float planet_volume = smoothstep(
-            1.0 - exp(clamp01(1.0 - t * rcp(2400.0)) * -10.0),
-            0.0,
-            (world_pos.y - cameraPosition.y) - 500.0
-        );
-        float sky_beam_fade = sky ? smoothstep(950.0, 220.0, t) : 1.0;
-        float shaft_h = exp2(-max0(world_pos.y - SEA_LEVEL) * rcp(220.0));
-        float shaft_sigma = shaft_h * (0.0020 + 0.0068 * rainStrength) *
-            OVERWORLD_FOG_INTENSITY * planet_volume * sky_beam_fade * in_a_cave;
-        float shaft_abs = 1.0 - exp(-shaft_sigma * step_dl);
-        beam_scat += beam_color * shadow * shaft_abs * total_absorbance;
+        if (shadow_val > 0.002) {
+            float planet_volume = smoothstep(
+                1.0 - exp(clamp01(1.0 - t * rcp(2400.0)) * -10.0),
+                0.0,
+                (world_pos.y - cameraPosition.y) - 500.0
+            );
+            float sky_beam_fade = sky ? smoothstep(950.0, 220.0, t) : 1.0;
+            float shaft_h = exp2(-max0(world_pos.y - SEA_LEVEL) * rcp(220.0));
+            float shaft_sigma = shaft_h * (0.0020 + 0.0068 * rainStrength) *
+                OVERWORLD_FOG_INTENSITY * planet_volume * sky_beam_fade * in_a_cave;
+            float shaft_abs = 1.0 - exp(-shaft_sigma * step_dl);
+            beam_scat += beam_color * shadow * shaft_abs * total_absorbance;
+        }
     }
 
     // Soft-shoulder cap keeps wide cloud openings silky instead of blowing out white
