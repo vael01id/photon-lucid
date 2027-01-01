@@ -190,7 +190,7 @@ void main() {
         ivec2(vec2(textureSize(colortex9, 0).xy) * taau_render_scale - 1.0)
     );
 
-    vec4 current = texelFetch(colortex9, src_texel, 0);
+    vec4 current = vec4(0.0);
     vec2 current_data = texelFetch(colortex10, src_texel, 0).xy;
     float depth = texelFetch(depthtex1, dst_texel, 0).x;
 
@@ -289,17 +289,25 @@ void main() {
     disocclusion = disocclusion || any(isnan(history)) || any(isinf(history));
     disocclusion = disocclusion || world_age_changed;
 
-    // 5-tap cross filter on live colortex9 eliminates blue-noise speckles on rotating/disoccluded edges
+    // Continuous bilinear 3x3 neighborhood on colortex9 eliminates ALL 4x4/6x6
+    // block seams in current_smooth, HRAA clamp box, and drift_factor
     vec2 c9_uv = clamp01(uv) * taau_render_scale;
     vec2 c9_px = rcp(vec2(textureSize(colortex9, 0)));
     vec2 c9_max_uv = max(vec2(taau_render_scale) - 0.5 * c9_px, vec2(0.0));
-    vec4 current_smooth = max0(
-        0.40 * texture(colortex9, clamp(c9_uv, vec2(0.0), c9_max_uv)) +
-        0.15 * texture(colortex9, clamp(c9_uv + vec2(c9_px.x, 0.0), vec2(0.0), c9_max_uv)) +
-        0.15 * texture(colortex9, clamp(c9_uv - vec2(c9_px.x, 0.0), vec2(0.0), c9_max_uv)) +
-        0.15 * texture(colortex9, clamp(c9_uv + vec2(0.0, c9_px.y), vec2(0.0), c9_max_uv)) +
-        0.15 * texture(colortex9, clamp(c9_uv - vec2(0.0, c9_px.y), vec2(0.0), c9_max_uv))
-    );
+    vec4 a = max0(texture(colortex9, clamp(c9_uv + vec2(-c9_px.x, -c9_px.y), vec2(0.0), c9_max_uv)));
+    vec4 b = max0(texture(colortex9, clamp(c9_uv + vec2(0.0,     -c9_px.y), vec2(0.0), c9_max_uv)));
+    vec4 c = max0(texture(colortex9, clamp(c9_uv + vec2( c9_px.x, -c9_px.y), vec2(0.0), c9_max_uv)));
+    vec4 d = max0(texture(colortex9, clamp(c9_uv + vec2(-c9_px.x,  0.0),     vec2(0.0), c9_max_uv)));
+    vec4 e_raw = max0(texture(colortex9, clamp(c9_uv, vec2(0.0), c9_max_uv)));
+    vec4 f = max0(texture(colortex9, clamp(c9_uv + vec2( c9_px.x,  0.0),     vec2(0.0), c9_max_uv)));
+    vec4 g = max0(texture(colortex9, clamp(c9_uv + vec2(-c9_px.x,  c9_px.y), vec2(0.0), c9_max_uv)));
+    vec4 h = max0(texture(colortex9, clamp(c9_uv + vec2(0.0,      c9_px.y), vec2(0.0), c9_max_uv)));
+    vec4 i = max0(texture(colortex9, clamp(c9_uv + vec2( c9_px.x,  c9_px.y), vec2(0.0), c9_max_uv)));
+    vec4 current_smooth = (
+        a + c + g + i +
+        2.0 * (b + d + f + h) +
+        4.0 * e_raw
+    ) * rcp(16.0);
 
     // Replace history if a disocclusion was detected
     if (disocclusion) {
@@ -315,17 +323,7 @@ void main() {
     float velocity_factor = 75.0 * velocity / max(sqr(closest_distance), eps);
     velocity_factor = velocity_factor / (velocity_factor + 1.0);
 
-    // Fetch 3x3 neighborhood from live low-res clouds
-    ivec2 max_src = ivec2(vec2(textureSize(colortex9, 0)) * taau_render_scale) - 1;
-    vec4 a = texelFetch(colortex9, clamp(src_texel + ivec2(-1, -1), ivec2(0), max_src), 0);
-    vec4 b = texelFetch(colortex9, clamp(src_texel + ivec2(0, -1), ivec2(0), max_src), 0);
-    vec4 c = texelFetch(colortex9, clamp(src_texel + ivec2(1, -1), ivec2(0), max_src), 0);
-    vec4 d = texelFetch(colortex9, clamp(src_texel + ivec2(-1, 0), ivec2(0), max_src), 0);
-    vec4 f = texelFetch(colortex9, clamp(src_texel + ivec2(1, 0), ivec2(0), max_src), 0);
-    vec4 g = texelFetch(colortex9, clamp(src_texel + ivec2(-1, 1), ivec2(0), max_src), 0);
-    vec4 h = texelFetch(colortex9, clamp(src_texel + ivec2(0, 1), ivec2(0), max_src), 0);
-    vec4 i = texelFetch(colortex9, clamp(src_texel + ivec2(1, 1), ivec2(0), max_src), 0);
-    vec4 e = current;
+    vec4 e = current_smooth;
 
     // Soft minimum and maximum ("Hybrid Reconstruction Antialiasing")
     vec4 aabb_min = min_of(b, d, e, f, h);
@@ -354,15 +352,16 @@ void main() {
     apparent_distance_history =
         disocclusion ? apparent_distance : apparent_distance_history;
 
-    // Checkerboard upscaling
+    // Checkerboard updates metadata per subpixel, while every pixel blends continuous
+    // bilinear current_smooth evenly (eliminates 1x1 phase speckles and 4x4 grid seams)
     ivec2 offset_0 = dst_texel % CLOUDS_TEMPORAL_UPSCALING;
     ivec2 offset_1 =
         clouds_checkerboard_offsets[frameCounter % checkerboard_area];
     if (offset_0 != offset_1 && !disocclusion) {
-        current = mix(history, current_smooth, drift_factor);
         apparent_distance = min(apparent_distance, apparent_distance_history);
         ambient_scattering = history_data.z;
     }
+    current = current_smooth;
 
     float pixel_age = max0(history_data.y) * float(!disocclusion) *
         (1.0 - 0.75 * drift_factor);

@@ -317,7 +317,7 @@ CloudsResult draw_altocumulus_clouds(
 #if defined PROGRAM_DEFERRED0
         vec2 hash = vec2(0.0);
 #else
-        vec2 hash = hash2(fract(ray_pos)); // used to dither the light rays
+        vec2 hash = vec2(dither); // coherent dither prevents per-sample lighting speckles
 #endif
 
         float light_optical_depth = clouds_altocumulus_optical_depth(
