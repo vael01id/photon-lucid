@@ -289,9 +289,11 @@ void main() {
     disocclusion = disocclusion || any(isnan(history)) || any(isinf(history));
     disocclusion = disocclusion || world_age_changed;
 
-    // Replace history if a disocclusion was detected (bilinear avoids 4x4 blocky edge patches)
+    // Bilinear live sample eliminates 4x4 blocky edge patches and matches disocclusion seamlessly
+    vec4 current_smooth = max0(texture(colortex9, clamp01(uv) * taau_render_scale));
+
+    // Replace history if a disocclusion was detected
     if (disocclusion) {
-        vec4 current_smooth = max0(texture(colortex9, clamp01(uv) * taau_render_scale));
         current = current_smooth;
         history = current_smooth;
         history_data.z = ambient_scattering;
@@ -329,12 +331,13 @@ void main() {
 
     vec4 over = max(max0(aabb_min - history), max0(history - aabb_max));
     float drift_rgb = max_of(over.rgb) / max(max_of(aabb_max.rgb) + 0.05, 0.05);
-    float drift_factor = smoothstep(0.08, 0.35, max(drift_rgb, over.a));
+    float drift_factor = smoothstep(0.02, 0.14, max(drift_rgb, over.a));
     float clamp_factor = max(velocity_factor, drift_factor);
 
-    if (clamp_factor > 0.05) {
-        history =
-            mix(history, clamp(history, aabb_min, aabb_max), clamp_factor);
+    if (clamp_factor > 0.01) {
+        vec4 clamped_history = clamp(history, aabb_min, aabb_max);
+        history = mix(history, clamped_history, clamp_factor);
+        history = mix(history, current_smooth, drift_factor);
     }
 
     // Get previous pixel age and apparent distance
@@ -347,16 +350,16 @@ void main() {
     ivec2 offset_1 =
         clouds_checkerboard_offsets[frameCounter % checkerboard_area];
     if (offset_0 != offset_1 && !disocclusion) {
-        current = history;
+        current = mix(history, current_smooth, drift_factor);
         apparent_distance = min(apparent_distance, apparent_distance_history);
         ambient_scattering = history_data.z;
     }
 
     float pixel_age = max0(history_data.y) * float(!disocclusion) *
-        (1.0 - 0.5 * drift_factor);
+        (1.0 - 0.75 * drift_factor);
     float history_weight =
         clamp(1.0 - rcp(max(pixel_age, 1.0)), 0.0, 0.88) *
-        (1.0 - 0.65 * drift_factor);
+        (1.0 - 0.85 * drift_factor);
 
 #ifndef TAAU
     // Offcenter rejection
