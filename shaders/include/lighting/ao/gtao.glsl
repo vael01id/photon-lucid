@@ -36,9 +36,13 @@ float compute_maximum_horizon_angle(
     vec2 ray_pos = screen_pos.xy +
         ray_step * (dither + max_of(view_pixel_size) * rcp_length(ray_step));
 
+    ivec2 max_depth_texel = textureSize(combined_depth_tex, 0) - 1;
     for (int i = 0; i < GTAO_HORIZON_STEPS; ++i, ray_pos += ray_step) {
-        ivec2 texel =
-            ivec2(clamp01(ray_pos) * view_res * taau_render_scale - 0.5);
+        ivec2 texel = clamp(
+            ivec2(clamp01(ray_pos) * view_res * taau_render_scale - 0.5),
+            ivec2(0),
+            max_depth_texel
+        );
         float depth = texelFetch(combined_depth_tex, texel, 0).x;
 
         if (depth == 1.0 || depth < hand_depth || depth == screen_pos.z) {
@@ -82,9 +86,10 @@ vec2 compute_gtao(
     float ambient_sss = 0.0;
     bent_normal = vec3(0.0);
 
-    // Construct local working space
+    // Construct local working space (guard straight-up/down view vectors against NaN)
     vec3 viewer_dir = normalize(-view_pos);
-    vec3 viewer_right = normalize(cross(vec3(0.0, 1.0, 0.0), viewer_dir));
+    vec3 up_ref = abs(viewer_dir.y) > 0.99 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+    vec3 viewer_right = normalize(cross(up_ref, viewer_dir));
     vec3 viewer_up = cross(viewer_dir, viewer_right);
     mat3 local_to_view = mat3(viewer_right, viewer_up, viewer_dir);
 
@@ -157,7 +162,11 @@ vec2 compute_gtao(
     ambient_sss *= rcp(float(GTAO_SLICES));
     ao /= albedo * ao + (1.0 - albedo);
 
-    bent_normal = normalize(normalize(bent_normal) - 0.5 * viewer_dir);
+    float bent_len_sq = length_squared(bent_normal);
+    vec3 bent_dir = bent_len_sq > eps ? bent_normal * inversesqrt(bent_len_sq) : view_normal;
+    vec3 biased_bent = bent_dir - 0.5 * viewer_dir;
+    float biased_len_sq = length_squared(biased_bent);
+    bent_normal = biased_len_sq > eps ? biased_bent * inversesqrt(biased_len_sq) : view_normal;
 
     return clamp01(vec2(ao, ambient_sss));
 }

@@ -43,12 +43,13 @@ bool raymarch_shadow(
         : (step_ratio - 1.0) / (pow(step_ratio, float(step_count)) - 1.0);
     float step_length = ray_length * initial_step_scale;
 
-    vec3 ray_pos = ray_origin_screen + length(view_pixel_size) * ray_dir_screen;
+    vec3 ray_pos = ray_origin_screen + 2.0 * length(view_pixel_size) * ray_dir_screen;
 
     bool hit = false;
     bool hit_after_sss = false;
     bool sss_raymarch = has_sss;
     vec3 exit_pos = ray_origin_screen;
+    ivec2 max_depth_texel = textureSize(depth_sampler, 0) - 1;
 
     for (int i = 0; i < step_count; ++i) {
         step_length *= step_ratio;
@@ -65,12 +66,12 @@ bool raymarch_shadow(
             break;
         }
 
-        float depth = texelFetch(
-                          depth_sampler,
-                          ivec2(dithered_pos.xy * view_res * taau_render_scale),
-                          0
-        )
-                          .x;
+        ivec2 depth_texel = clamp(
+            ivec2(dithered_pos.xy * view_res * taau_render_scale),
+            ivec2(0),
+            max_depth_texel
+        );
+        float depth = texelFetch(depth_sampler, depth_texel, 0).x;
 
         float z_ray = screen_to_view_space_depth(
             projection_matrix_inverse,
@@ -120,8 +121,8 @@ float get_screen_space_shadows(
     float dither = texelFetch(noisetex, ivec2(gl_FragCoord.xy) & 511, 0).b;
     dither = r1(frameCounter, dither);
 
-    // Slightly randomise ray direction to create soft shadows
-    vec2 hash = hash2(gl_FragCoord.xy);
+    // Slightly randomise ray direction to create soft shadows (animated with TAAU)
+    vec2 hash = fract(hash2(gl_FragCoord.xy) + vec2(dither, fract(dither * 1.6180339887)));
     vec3 ray_dir =
         normalize(view_light_dir + 0.03 * uniform_sphere_sample(hash));
 
