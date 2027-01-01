@@ -93,12 +93,15 @@ mat2x3 raymarch_air_fog(
     ray_length = sky ? distance_to_volume_end : ray_length;
     ray_length = clamp(ray_length - distance_to_volume_start, 0.0, fog_end);
 
+    float vl_length = min(ray_length, air_fog_vl_max_distance);
+    float tail_len = max0(ray_length - vl_length);
+
     uint step_count = uint(
-        float(air_fog_min_step_count) + air_fog_step_count_growth * ray_length
+        float(air_fog_min_step_count) + air_fog_step_count_growth * vl_length
     );
     step_count = min(step_count, air_fog_max_step_count);
 
-    float step_length = ray_length * rcp(float(step_count));
+    float step_length = vl_length * rcp(float(step_count));
 
     vec3 world_step = world_dir * step_length;
     vec3 world_pos = world_start_pos +
@@ -113,36 +116,45 @@ mat2x3 raymarch_air_fog(
     mat2x3 light_sun = mat2x3(0.0); // Rayleigh, mie
     mat2x3 light_sky = mat2x3(0.0); // Rayleigh, mie
 
+#if defined SHADOW && !defined PROGRAM_DEFERRED0
+    int max_shadow_texel = int(shadowMapResolution * MC_SHADOW_QUALITY) - 1;
+#endif
+
     for (int i = 0; i < step_count;
          ++i, world_pos += world_step, shadow_pos += shadow_step) {
         vec3 shadow_screen_pos = distort_shadow_space(shadow_pos) * 0.5 + 0.5;
 
 #if defined SHADOW && !defined PROGRAM_DEFERRED0
-        ivec2 shadow_texel = ivec2(
-            shadow_screen_pos.xy * shadowMapResolution * MC_SHADOW_QUALITY
-        );
-
+        bool in_shadow_bounds = clamp01(shadow_screen_pos) == shadow_screen_pos;
 #ifdef AIR_FOG_COLORED_LIGHT_SHAFTS
-        float depth0 = texelFetch(shadowtex0, shadow_texel, 0).x;
-        float depth1 = texelFetch(shadowtex1, shadow_texel, 0).x;
-        vec3 color =
-            clamp01(texelFetch(shadowcolor0, shadow_texel, 0).rgb * 4.0);
-        float color_weight =
-            step(depth0, shadow_screen_pos.z) * step(eps, max_of(color));
+        vec3 shadow = vec3(1.0);
+        if (in_shadow_bounds) {
+            ivec2 shadow_texel = clamp(
+                ivec2(shadow_screen_pos.xy * shadowMapResolution * MC_SHADOW_QUALITY),
+                ivec2(0),
+                ivec2(max_shadow_texel)
+            );
+            float depth0 = texelFetch(shadowtex0, shadow_texel, 0).x;
+            float depth1 = texelFetch(shadowtex1, shadow_texel, 0).x;
+            vec3 color =
+                clamp01(texelFetch(shadowcolor0, shadow_texel, 0).rgb * 4.0);
+            float color_weight =
+                step(depth0, shadow_screen_pos.z) * step(eps, max_of(color));
 
-        color = color * color_weight + (1.0 - color_weight);
-
-        vec3 shadow = step(shadow_screen_pos.z, depth1) * color;
-        shadow = (clamp01(shadow_screen_pos) == shadow_screen_pos)
-            ? shadow
-            : vec3(1.0);
+            color = color * color_weight + (1.0 - color_weight);
+            shadow = step(shadow_screen_pos.z, depth1) * color;
+        }
 #else
-        float depth1 = texelFetch(shadowtex1, shadow_texel, 0).x;
-        float shadow = step(
-            float(clamp01(shadow_screen_pos) == shadow_screen_pos) *
-                shadow_screen_pos.z,
-            depth1
-        );
+        float shadow = 1.0;
+        if (in_shadow_bounds) {
+            ivec2 shadow_texel = clamp(
+                ivec2(shadow_screen_pos.xy * shadowMapResolution * MC_SHADOW_QUALITY),
+                ivec2(0),
+                ivec2(max_shadow_texel)
+            );
+            float depth1 = texelFetch(shadowtex1, shadow_texel, 0).x;
+            shadow = step(shadow_screen_pos.z, depth1);
+        }
 #endif
 #else
 #define shadow 1.0
@@ -165,6 +177,52 @@ mat2x3 raymarch_air_fog(
         light_sky[1] += visible_scattering * density.y;
 
         transmittance *= step_transmittance;
+    }
+
+    // Exact analytic tail beyond shadow-raymarched zone (0 texture fetches)
+    if (tail_len > eps) {
+        const vec2 mul = -rcp(air_fog_falloff_half_life);
+        const vec2 add = -mul * air_fog_falloff_start;
+
+        float tail_start_y =
+            world_start_pos.y + world_dir.y * (distance_to_volume_start + vl_length);
+        float tail_end_y = tail_start_y + world_dir.y * tail_len;
+        float y_lo = min(tail_start_y, tail_end_y);
+        float y_hi = max(tail_start_y, tail_end_y);
+
+        vec2 tail_airmass;
+        if (abs(world_dir.y) < 1e-4) {
+            tail_airmass = exp2(min(tail_start_y * mul + add, 0.0)) * tail_len;
+        } else {
+            vec2 flat_len = max0(min(vec2(y_hi), air_fog_falloff_start) - y_lo);
+            vec2 exp_lo = max(vec2(y_lo), air_fog_falloff_start);
+            vec2 exp_hi = max(vec2(y_hi), air_fog_falloff_start);
+            vec2 exp_int = (exp2((exp_hi - air_fog_falloff_start) * mul) -
+                            exp2((exp_lo - air_fog_falloff_start) * mul)) /
+                (log(2.0) * mul);
+            tail_airmass = clamp(
+                (flat_len + max0(exp_int)) / abs(world_dir.y),
+                0.0,
+                tail_len
+            );
+        }
+        tail_airmass *=
+            linear_step(air_fog_volume_bottom, SEA_LEVEL, 0.5 * (y_lo + y_hi)) *
+            (0.5 * OVERWORLD_FOG_INTENSITY);
+
+        vec3 tail_od =
+            fog_params.rayleigh_scattering_coeff * tail_airmass.x +
+            fog_params.mie_extinction_coeff * tail_airmass.y;
+        vec3 tail_trans = exp(-tail_od);
+        vec3 tail_frac = (1.0 - tail_trans) / max(tail_od, eps);
+        vec3 tail_vis = tail_frac * transmittance;
+
+        light_sun[0] += tail_vis * tail_airmass.x;
+        light_sun[1] += tail_vis * tail_airmass.y;
+        light_sky[0] += tail_vis * tail_airmass.x;
+        light_sky[1] += tail_vis * tail_airmass.y;
+
+        transmittance *= tail_trans;
     }
 
     light_sun[0] *= fog_params.rayleigh_scattering_coeff;

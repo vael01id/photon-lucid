@@ -131,8 +131,11 @@ void main() {
 #endif
 
     ivec2 fog_texel = ivec2(gl_FragCoord.xy);
-    ivec2 view_texel =
-        ivec2(gl_FragCoord.xy * taau_render_scale * rcp(VL_RENDER_SCALE));
+    ivec2 view_texel = clamp(
+        ivec2(gl_FragCoord.xy * taau_render_scale * rcp(VL_RENDER_SCALE)),
+        ivec2(0),
+        textureSize(depthtex0, 0) - 1
+    );
 
     float depth0 = texelFetch(depthtex0, view_texel, 0).x;
     float depth1 = texelFetch(depthtex1, view_texel, 0).x;
