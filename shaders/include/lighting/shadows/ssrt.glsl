@@ -18,8 +18,13 @@ bool raymarch_shadow(
     out float sss_depth
 ) {
     const uint step_count = uint(SHADOW_SSRT_STEPS);
-    const float step_ratio = 2.0; // geometric sample distribution
-    const float z_tolerance = 10.0; // assumed thickness in blocks
+    const float step_ratio = 1.8; // geometric sample distribution
+
+    float view_dist = length(ray_origin_view);
+    // Scale thickness with distance so far Voxy hills/mountains cast solid
+    // shadows without background halos, and reject depth-quantization acne
+    float z_tolerance = max(10.0, view_dist * 0.05);
+    float z_bias = max(0.05, view_dist * 0.002);
 
     vec3 ray_dir_screen = normalize(
         view_to_screen_space(
@@ -35,25 +40,26 @@ bool raymarch_shadow(
         max(abs(ray_dir_screen), eps)
     );
     ray_length =
-        min(ray_length,
-            max(0.1, exp(-max0(length(ray_origin_view) * 0.025 - 1.0))));
+        min(ray_length, clamp(18.0 / max(view_dist, 1.0), 0.12, 0.30));
 
     const float initial_step_scale = step_ratio == 1.0
         ? rcp(float(step_count))
         : (step_ratio - 1.0) / (pow(step_ratio, float(step_count)) - 1.0);
     float step_length = ray_length * initial_step_scale;
 
-    vec3 ray_pos = ray_origin_screen + 2.0 * length(view_pixel_size) * ray_dir_screen;
+    vec3 ray_pos = ray_origin_screen +
+        2.5 * length(view_pixel_size) * rcp(taau_render_scale) * ray_dir_screen;
 
     bool hit = false;
     bool hit_after_sss = false;
     bool sss_raymarch = has_sss;
     vec3 exit_pos = ray_origin_screen;
     ivec2 max_depth_texel = textureSize(depth_sampler, 0) - 1;
+    vec2 depth_tex_size = vec2(max_depth_texel + 1);
 
-    for (int i = 0; i < step_count; ++i) {
-        step_length *= step_ratio;
+    for (uint i = 0u; i < step_count; ++i) {
         vec3 ray_step = ray_dir_screen * step_length;
+        step_length *= step_ratio;
         vec3 dithered_pos = ray_pos + dither * ray_step;
         ray_pos += ray_step;
 
@@ -67,7 +73,7 @@ bool raymarch_shadow(
         }
 
         ivec2 depth_texel = clamp(
-            ivec2(dithered_pos.xy * view_res * taau_render_scale),
+            ivec2(dithered_pos.xy * depth_tex_size),
             ivec2(0),
             max_depth_texel
         );
@@ -80,8 +86,9 @@ bool raymarch_shadow(
         float z_sample =
             screen_to_view_space_depth(projection_matrix_inverse, depth);
 
+        float z_diff = z_ray - z_sample;
         bool inside = depth != 0.0 && depth < dithered_pos.z &&
-            abs(z_tolerance - (z_ray - z_sample)) < z_tolerance;
+            z_diff > z_bias && z_diff < 2.0 * z_tolerance;
         hit = inside || hit;
 
         if (sss_raymarch) {
@@ -91,7 +98,7 @@ bool raymarch_shadow(
             }
         }
 
-        else if (!sss_raymarch) {
+        else {
             hit_after_sss = inside || hit_after_sss;
             if (hit) {
                 break;
@@ -99,9 +106,15 @@ bool raymarch_shadow(
         }
     }
 
-    exit_pos = screen_to_view_space(projection_matrix_inverse, exit_pos, true);
-    sss_depth =
-        hit_after_sss ? -1.0 : max0(distance(ray_origin_view, exit_pos) * 0.2);
+    if (has_sss) {
+        exit_pos =
+            screen_to_view_space(projection_matrix_inverse, exit_pos, true);
+        sss_depth = hit_after_sss
+            ? -1.0
+            : max0(distance(ray_origin_view, exit_pos) * 0.2);
+    } else {
+        sss_depth = 0.0;
+    }
 
     return hit;
 }
@@ -117,6 +130,12 @@ float get_screen_space_shadows(
     bool has_sss,
     inout float sss_depth
 ) {
+    float light_leak_fix = get_lightmap_light_leak_prevention(skylight);
+    if (light_leak_fix <= eps) {
+        sss_depth = 0.0;
+        return 0.0;
+    }
+
     // Dithering for ray offset
     float dither = texelFetch(noisetex, ivec2(gl_FragCoord.xy) & 511, 0).b;
     dither = r1(frameCounter, dither);
@@ -124,7 +143,7 @@ float get_screen_space_shadows(
     // Slightly randomise ray direction to create soft shadows (animated with TAAU)
     vec2 hash = fract(hash2(gl_FragCoord.xy) + vec2(dither, fract(dither * 1.6180339887)));
     vec3 ray_dir =
-        normalize(view_light_dir + 0.03 * uniform_sphere_sample(hash));
+        normalize(view_light_dir + 0.02 * uniform_sphere_sample(hash));
 
 #ifdef LOD_MOD_ACTIVE
     // Which depth map to raymarch depends on distance
@@ -187,7 +206,7 @@ float get_screen_space_shadows(
     );
 #endif
 
-    return float(!hit) * get_lightmap_light_leak_prevention(skylight);
+    return float(!hit) * light_leak_fix;
 }
 
 #endif // INCLUDE_LIGHTING_SHADOWS_SSRT_SHADOWS
