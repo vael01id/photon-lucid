@@ -215,9 +215,11 @@ void main() {
     vec4 translucent_color = texelFetch(colortex13, texel, 0);
 
 #if defined VL || (defined LPV_VL && defined COLORED_LIGHTS)
-    vec3 fog_transmittance = smooth_filter(colortex6, uv).rgb;
-    vec3 fog_scattering = smooth_filter(colortex7, uv).rgb;
-    {
+    vec3 fog_transmittance = vec3(1.0);
+    vec3 fog_scattering = vec3(0.0);
+    if (front_depth >= hand_depth) {
+        fog_transmittance = smooth_filter(colortex6, uv).rgb;
+        fog_scattering = smooth_filter(colortex7, uv).rgb;
         // Cheap 5-tap depth-aware bilateral cross filter removes residual VL grain without edge bleed
         vec2 c7_px = rcp(vec2(textureSize(colortex7, 0)));
 #ifdef LOD_MOD_ACTIVE
@@ -241,6 +243,7 @@ void main() {
             vec2 suv = clamp01(uv + k_off[k] * c7_px);
             ivec2 st = clamp(ivec2(suv * view_res * taau_render_scale), ivec2(0), d_max);
             float sd = texelFetch(depthtex0, st, 0).x;
+            if (sd < hand_depth) continue;
 #ifdef LOD_MOD_ACTIVE
             bool s_is_lod = sd == 1.0;
             if (s_is_lod) sd = texelFetch(lod_depth_tex, st, 0).x;
