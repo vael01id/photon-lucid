@@ -12,7 +12,7 @@
 #include "/include/global.glsl"
 
 layout(location = 0) out vec3 fog_transmittance;
-layout(location = 1) out vec3 fog_scattering;
+layout(location = 1) out vec4 fog_scattering;
 
 /* RENDERTARGETS: 6,7 */
 
@@ -131,7 +131,7 @@ uniform sampler3D light_sampler_b;
 
 void main() {
 #if !defined VL && !(defined LPV_VL && defined COLORED_LIGHTS)
-    fog_scattering = vec3(0.0);
+    fog_scattering = vec4(0.0);
     fog_transmittance = vec3(1.0);
     return;
 #endif
@@ -145,7 +145,7 @@ void main() {
 
     float depth0 = texelFetch(depthtex0, view_texel, 0).x;
     if (depth0 < hand_depth) {
-        fog_scattering = vec3(0.0);
+        fog_scattering = vec4(0.0);
         fog_transmittance = vec3(1.0);
         return;
     }
@@ -215,7 +215,7 @@ void main() {
             );
 #endif
 
-            fog_scattering = fog[0];
+            fog_scattering = vec4(fog[0], 1.0);
             fog_transmittance = fog[1];
 
             break;
@@ -228,13 +228,13 @@ void main() {
                 dither
             );
 
-            fog_scattering = water_fog[0];
+            fog_scattering = vec4(water_fog[0], 1.0);
             fog_transmittance = water_fog[1];
 
             break;
 
         default:
-            fog_scattering = vec3(0.0);
+            fog_scattering = vec4(0.0, 0.0, 0.0, 1.0);
             fog_transmittance = vec3(1.0);
 
             break;
@@ -244,17 +244,21 @@ void main() {
             break;
     }
 #else
-    fog_scattering = vec3(0.0);
+    fog_scattering = vec4(0.0, 0.0, 0.0, 1.0);
     fog_transmittance = vec3(1.0);
 #endif
 
 #if defined LPV_VL && defined COLORED_LIGHTS
-    fog_scattering +=
+    fog_scattering.rgb +=
         get_lpv_fog_scattering(world_start_pos, world_end_pos, dither);
 #endif
 
+    // Encode linear view depth in colortex7.a for zero-ghost mob/cow/tree temporal rejection
+    float enc_z = depth0 == 1.0 ? 1.0 : (1.0 - rcp(1.0 + max0(-view_pos.z) * 0.08));
+    fog_scattering.a = enc_z;
+
 #if defined VL
-    // Eclipse-style temporal accumulation on colortex7 eliminates 8-10 step VL grain
+    // Eclipse-style temporal accumulation on colortex7 with depth rejection
     vec3 reproj_scene = depth0 == 1.0
         ? normalize(scene_pos) * 512.0
         : scene_pos;
@@ -266,23 +270,21 @@ void main() {
     bool valid_prev = frameCounter > 1 && !world_age_changed &&
         clamp01(prev_uv) == prev_uv && prev_view.z < -0.01;
     if (valid_prev) {
-        vec3 prev_scat = texture(colortex7, prev_uv).rgb;
-        if (!any(isnan(prev_scat)) && !any(isinf(prev_scat))) {
-            prev_scat = clamp(prev_scat, vec3(0.0), vec3(65000.0));
-            float uv_move = length(prev_uv - uv);
-            float cam_move = length(cameraPosition - previousCameraPosition);
-            float alpha = clamp(
-                mix(0.12, 0.45, smoothstep(0.0, 0.035, uv_move) + 0.5 * smoothstep(0.0, 0.5, cam_move)),
-                0.12,
-                0.55
-            );
-            float prev_lum = dot(prev_scat, vec3(luminance_weights_rec2020));
-            float curr_lum = dot(fog_scattering, vec3(luminance_weights_rec2020));
-            // Only snap-reset on genuine depth/silhouette jumps, not normal VL beam dither
-            if (abs(prev_lum - curr_lum) > max(max(prev_lum, curr_lum) * 0.90, 0.35)) {
-                alpha = max(alpha, 0.85);
+        vec4 prev_data = texture(colortex7, prev_uv);
+        if (!any(isnan(prev_data)) && !any(isinf(prev_data))) {
+            vec3 prev_scat = clamp(prev_data.rgb, vec3(0.0), vec3(65000.0));
+            // Instant reset when a cow/mob/tree walks across sky or distant valley
+            bool depth_discontinuity = abs(prev_data.a - enc_z) > 0.05;
+            if (!depth_discontinuity) {
+                float uv_move = length(prev_uv - uv);
+                float cam_move = length(cameraPosition - previousCameraPosition);
+                float alpha = clamp(
+                    mix(0.12, 0.45, smoothstep(0.0, 0.035, uv_move) + 0.5 * smoothstep(0.0, 0.5, cam_move)),
+                    0.12,
+                    0.55
+                );
+                fog_scattering.rgb = mix(prev_scat, fog_scattering.rgb, alpha);
             }
-            fog_scattering = mix(prev_scat, fog_scattering, alpha);
         }
     }
 #endif

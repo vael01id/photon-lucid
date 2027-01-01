@@ -219,9 +219,11 @@ void main() {
     vec3 fog_scattering = vec3(0.0);
     if (front_depth >= hand_depth) {
         fog_transmittance = smooth_filter(colortex6, uv).rgb;
-        fog_scattering = smooth_filter(colortex7, uv).rgb;
-        // Cheap 5-tap depth-aware bilateral cross filter removes residual VL grain without edge bleed
-        vec2 c7_px = rcp(vec2(textureSize(colortex7, 0)));
+        // Depth-aware 5-tap bilateral filter using encoded depth in colortex7.a
+        // Eliminates both half-res sky bleed around cows/mobs/grass and residual VL grain
+        ivec2 c7_size = textureSize(colortex7, 0);
+        ivec2 c7_max = c7_size - 1;
+        ivec2 c7_c = clamp(ivec2(uv * vec2(c7_size)), ivec2(0), c7_max);
 #ifdef LOD_MOD_ACTIVE
         float ref_d = front_depth == 1.0 ? texelFetch(lod_depth_tex, texel, 0).x : front_depth;
         bool ref_is_lod = front_depth == 1.0;
@@ -229,36 +231,37 @@ void main() {
         float ref_d = front_depth;
         const bool ref_is_lod = false;
 #endif
-        float ref_z = ref_d >= 1.0 ? 1e5 : screen_to_view_space_depth(
+        float ref_z = ref_d >= 1.0 ? 1e5 : max0(screen_to_view_space_depth(
             ref_is_lod ? lod_projection_matrix_inverse : gbufferProjectionInverse,
             ref_d
+        ));
+        float ref_enc_z = ref_d >= 1.0 ? 1.0 : (1.0 - rcp(1.0 + ref_z * 0.08));
+        vec3 sum_s = vec3(0.0);
+        float sum_w = 0.0;
+        float best_diff = 1e9;
+        vec3 best_s = vec3(0.0);
+        const ivec2 k_off[5] = ivec2[5](
+            ivec2(0, 0), ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)
         );
-        vec3 sum_s = fog_scattering;
-        float sum_w = 1.0;
-        ivec2 d_max = textureSize(depthtex0, 0) - 1;
-        const vec2 k_off[4] = vec2[4](
-            vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0)
-        );
-        for (int k = 0; k < 4; ++k) {
-            vec2 suv = clamp01(uv + k_off[k] * c7_px);
-            ivec2 st = clamp(ivec2(suv * view_res * taau_render_scale), ivec2(0), d_max);
-            float sd = texelFetch(depthtex0, st, 0).x;
-            if (sd < hand_depth) continue;
-#ifdef LOD_MOD_ACTIVE
-            bool s_is_lod = sd == 1.0;
-            if (s_is_lod) sd = texelFetch(lod_depth_tex, st, 0).x;
-            float sz = sd >= 1.0 ? 1e5 : screen_to_view_space_depth(
-                s_is_lod ? lod_projection_matrix_inverse : gbufferProjectionInverse,
-                sd
-            );
-#else
-            float sz = sd >= 1.0 ? 1e5 : screen_to_view_space_depth(gbufferProjectionInverse, sd);
-#endif
-            float w = exp(-abs(sz - ref_z) * rcp(max(abs(ref_z) * 0.12, 2.0)));
-            sum_s += texture(colortex7, suv).rgb * w;
+        for (int k = 0; k < 5; ++k) {
+            ivec2 st = clamp(c7_c + k_off[k], ivec2(0), c7_max);
+            vec4 tap = texelFetch(colortex7, st, 0);
+            float diff = abs(tap.a - ref_enc_z);
+            if (diff < best_diff) {
+                best_diff = diff;
+                best_s = tap.rgb;
+            }
+            float w = exp(-diff * rcp(0.035));
+            sum_s += tap.rgb * w;
             sum_w += w;
         }
-        fog_scattering = sum_s * rcp(sum_w);
+        if (sum_w > 0.01) {
+            fog_scattering = sum_s * rcp(sum_w);
+        } else if (ref_enc_z < 0.85 && best_diff > 0.15) {
+            fog_scattering = vec3(0.0);
+        } else {
+            fog_scattering = best_s;
+        }
     }
 #endif
 

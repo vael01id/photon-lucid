@@ -37,8 +37,9 @@ float cloud_cumulus_gap(float c_cum) {
     // openings stay high-contrast and consistent across sun elevations in rain
     float c_vert = pow(max(c_cum, 1e-4), clamp(light_dir.y, 0.12, 1.0));
     float rain_adapt = smoothstep(0.0, 0.35, rainStrength);
-    float lo = mix(0.35, 0.22, rain_adapt);
-    float hi = mix(0.85, 0.52, rain_adapt);
+    // Keep dark storm corridors (<0.24) and razor-distinct bright openings (>0.40)
+    float lo = mix(0.38, 0.24, rain_adapt);
+    float hi = mix(0.85, 0.40, rain_adapt);
     return smoothstep(lo, hi, c_vert);
 }
 

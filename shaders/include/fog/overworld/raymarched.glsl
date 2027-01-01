@@ -27,9 +27,9 @@ float eclipse_fog_density(vec3 world_pos) {
     float med_grad = exp2(-0.06 * h);
     float high_grad = exp2(-0.001 * h);
 
-    // Eclipse low/mid-altitude rain mist lets descending shafts reach river, forest, and lake
-    float rain_fog = (high_grad * 0.012 + med_grad * 0.35) * rainStrength * 0.15;
-    float base_mist = low_grad * 0.0025 * (1.0 - 0.3 * rainStrength);
+    // Light ambient mist keeps distant mountains/clouds dark and crisp behind bright ray ribbons
+    float rain_fog = (high_grad * 0.0010 + med_grad * 0.012) * rainStrength;
+    float base_mist = low_grad * 0.0010;
 
 #ifdef AIR_FOG_CLOUDY_NOISE
     const vec2 wind = 0.0003 * vec2(1.0, 0.7);
@@ -89,15 +89,11 @@ mat2x3 raymarch_air_fog(
     float dd_scale = log(exp_factor) * inv_steps * rcp(exp_factor - 1.0);
 
     float LoV = dot(world_dir, light_dir);
-    // Broad secondary Mie lobe in rain mist matches Eclipse's panoramic off-axis river/lake shafts
-    float broad_phase = henyey_greenstein_phase(LoV, 0.45);
-    float sun_phase = eclipse_fog_phase(LoV) * 5.0 + broad_phase * 2.5 * rainStrength;
+    float phase_beam = min(
+        eclipse_fog_phase(LoV) * 2.8 + 0.35 * henyey_greenstein_phase(LoV, 0.62),
+        2.8
+    );
     float sky_phase = 0.5 + pow(1.0 - sqr(1.0 - clamp01(world_dir.y * 0.5 + 0.5)), 5.0) * 2.0;
-    float ray_l = eclipse_rayleigh_phase(LoV);
-
-    // Eclipse neutral-white Mie & cool-blue Rayleigh coefficients
-    const vec3 ecl_rc = vec3(5.8e-6, 1.35e-5, 3.31e-5);
-    const vec3 ecl_mc = vec3(3.0e-6, 3.0e-6, 3.0e-6);
 
 #if defined PROGRAM_DEFERRED0
     vec3 ambient_color = ambient_color_fog;
@@ -109,12 +105,18 @@ mat2x3 raymarch_air_fog(
         return mat2x3(vec3(0.0), vec3(1.0));
     }
 
-    vec3 direct_color = light_color * sun_phase;
     vec3 indirect_fog = ambient_color * sky_phase;
+    vec3 beam_color = light_color * phase_beam * mix(0.65, 1.0, rainStrength);
+    beam_color = mix(
+        beam_color,
+        vec3(dot(beam_color, vec3(luminance_weights_rec2020))),
+        0.35 * rainStrength
+    );
+    // Subtle cool-blue aerial haze keeps dark valleys atmospheric without washing into white fog
+    const vec3 rayleigh_tint = vec3(0.45, 0.72, 1.0);
 
     vec3 scattering = vec3(0.0);
     float total_absorbance = 1.0;
-    vec3 atm_absorbance = vec3(1.0);
 
 #if defined SHADOW && !defined PROGRAM_DEFERRED0
     int max_shadow_texel = int(shadowMapResolution * MC_SHADOW_QUALITY) - 1;
@@ -182,39 +184,29 @@ mat2x3 raymarch_air_fog(
         shadow *= get_cloud_shaft_shadow(colortex8, world_pos - cameraPosition);
 #endif
 
-        // 1. Main low/rain fog (carries descending sunlit shafts onto terrain/water)
+        // 1. Light ambient mist controls transmittance (mountains stay dark and crisp)
         float fog_density = eclipse_fog_density(world_pos) * in_a_cave;
         float fog_trans = exp(-fog_density * step_dl);
-        vec3 main_light = direct_color * shadow + indirect_fog * 0.08;
-        scattering += (main_light - main_light * fog_trans) * total_absorbance;
+        vec3 amb_light = indirect_fog * 0.015 * rayleigh_tint;
+        scattering += (amb_light - amb_light * fog_trans) * total_absorbance;
 
         total_absorbance *= mix(1.0, fog_trans, cube(sky_vis));
         if (total_absorbance < 0.01) {
             break;
         }
 
-        // 2. Eclipse purely-additive atmospheric haze + volumetric godray shafts
-        // Smoothly fades above cameraPosition.y + 500 with zero horizontal slab cutoff
+        // 2. Purely-additive shadow-carved godray ribbons (0.0 in storm shadows -> high contrast)
         float planet_volume = smoothstep(
             1.0 - exp(clamp01(1.0 - t * rcp(2400.0)) * -10.0),
             0.0,
             (world_pos.y - cameraPosition.y) - 500.0
         );
-        vec2 air_coef = exp2(
-            -max0(world_pos.y - SEA_LEVEL) * vec2(6.0 / 8000.0, 7.0 / 1200.0)
-        ) * (192.0 * OVERWORLD_FOG_INTENSITY) * planet_volume;
-
-        vec3 rL = ecl_rc * air_coef.x;
-        vec3 m = ecl_mc * (air_coef.y + fog_density * 300.0);
-
-        vec3 atm_trans = exp(-(rL + m) * step_dl);
-        vec3 atm_src = (
-            direct_color * shadow * (ray_l * rL + sun_phase * m) +
-            ambient_color * (rL + m) * (0.01 + 0.99 * cube(sky_vis)) * 0.18
-        ) * in_a_cave;
-        scattering += (atm_src - atm_src * atm_trans) / (rL + m + 1e-6) * atm_absorbance;
-
-        atm_absorbance *= atm_trans * fog_trans;
+        float sky_beam_fade = sky ? smoothstep(950.0, 220.0, t) : 1.0;
+        float shaft_h = exp2(-max0(world_pos.y - SEA_LEVEL) * rcp(220.0));
+        float shaft_sigma = shaft_h * (0.0022 + 0.0085 * rainStrength) *
+            OVERWORLD_FOG_INTENSITY * planet_volume * sky_beam_fade * in_a_cave;
+        float shaft_abs = 1.0 - exp(-shaft_sigma * step_dl);
+        scattering += beam_color * shadow * shaft_abs * total_absorbance;
     }
 
     // Subtle warm horizon lift at sunrise/sunset
