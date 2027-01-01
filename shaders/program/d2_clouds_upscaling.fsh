@@ -267,7 +267,8 @@ void main() {
         vec3 terrain_view = screen_to_view_space(vec3(uv, depth), true);
 #endif
         float view_distance_squared = length_squared(terrain_view);
-        if (view_distance_squared < sqr(closest_distance) * 0.92) {
+        if (closest_distance < 59999.0 &&
+            view_distance_squared < sqr(closest_distance) * 0.92) {
             clouds_history = vec4(0.0, 0.0, 0.0, 1.0);
             clouds_data.x = 60000.0; // FP16-safe sentinel
             clouds_data.y = 0.0; // pixel age

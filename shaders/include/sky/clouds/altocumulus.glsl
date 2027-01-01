@@ -233,8 +233,8 @@ CloudsResult draw_altocumulus_clouds(
     bool planet_intersected =
         intersect_sphere(air_viewer_pos, ray_dir, min(r - 10.0, planet_radius))
             .y >= 0.0;
-    bool terrain_intersected = distance_to_terrain >= 0.0 &&
-        r < clouds_altocumulus_radius && distance_to_terrain < dists.x;
+    bool terrain_intersected =
+        distance_to_terrain >= 0.0 && distance_to_terrain < dists.x;
 
     if (
         dists.y < 0.0 // volume not intersected
@@ -245,9 +245,13 @@ CloudsResult draw_altocumulus_clouds(
         return clouds_not_hit;
     }
 
-    float ray_length =
-        (distance_to_terrain >= 0.0) ? distance_to_terrain : dists.y;
+    float ray_length = (distance_to_terrain >= 0.0)
+        ? min(distance_to_terrain, dists.y)
+        : dists.y;
     ray_length = clamp(ray_length - dists.x, 0.0, max_ray_length);
+    if (ray_length <= eps) {
+        return clouds_not_hit;
+    }
     float step_length = ray_length * rcp(float(primary_steps));
 
     vec3 ray_step = ray_dir * step_length;
