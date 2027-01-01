@@ -165,47 +165,12 @@ void main() {
     vec2 new_uv =
         vec2(checkerboard_pos) / vec2(view_res) * rcp(float(taau_render_scale));
 
-    // Sample max depth over the 4x4 tile and ignore close foreground geometry (vanilla AND LoD).
-    // Below clouds, ignore up to the lowest cloud layer; above/inside clouds, still ignore < 32 blocks
-    // so the F5 player/elytra/trident never punches trails through clouds underneath.
-    float depth_max = depth_max_4x4(depthtex1, taau_render_scale);
-    bool below_cumulus =
-        CLOUDS_SCALE * (eyeAltitude - SEA_LEVEL) < CLOUDS_CUMULUS_ALTITUDE;
-    float cloud_ignore_dist_sq = below_cumulus
-        ? sqr(min(CLOUDS_CUMULUS_ALTITUDE, CLOUDS_CUMULUS_CONGESTUS_ALTITUDE) * 0.90)
-        : sqr(32.0 * CLOUDS_SCALE);
-    if (depth_max < hand_depth) {
-        depth_max = 1.0;
-    } else if (depth_max < 1.0) {
-        vec3 near_view = screen_to_view_space(vec3(new_uv, depth_max), false);
-        if (length_squared(near_view) * sqr(CLOUDS_SCALE) < cloud_ignore_dist_sq) {
-            depth_max = 1.0;
-        }
-    }
-
-    vec3 screen_pos = vec3(new_uv, depth_max);
+    // Always render clouds behind terrain (vanilla and LoD) so colortex11 never
+    // contains (0,0,0,1) silhouette holes that bleed bright atmosphere halos or
+    // vertical panning trails across dark building/tree edges. d4/c1 cloud_vis
+    // handles terrain occlusion cleanly per pixel using clouds_apparent_distance.
+    vec3 screen_pos = vec3(new_uv, 1.0);
     vec3 view_pos = screen_to_view_space(screen_pos, false);
-
-    // LoD terrain support (apply the same foreground guard to Voxy/DH geometry)
-#ifdef LOD_MOD_ACTIVE
-    bool is_lod = false;
-    if (depth_max >= 1.0) {
-        float depth_lod = depth_max_4x4(lod_depth_tex, lod_depth_tex_scale);
-        is_lod = is_lod_terrain(depth_max, depth_lod);
-        if (is_lod) {
-            vec3 lod_screen_pos = vec3(new_uv, depth_lod);
-            vec3 lod_view_pos = screen_to_view_space(lod_screen_pos, false, true);
-            if (length_squared(lod_view_pos) * sqr(CLOUDS_SCALE) < cloud_ignore_dist_sq) {
-                is_lod = false;
-            } else {
-                screen_pos = lod_screen_pos;
-                view_pos = lod_view_pos;
-            }
-        }
-    }
-#else
-    const bool is_lod = false;
-#endif
 
     vec3 ray_origin =
         vec3(
@@ -216,8 +181,7 @@ void main() {
         CLOUDS_SCALE * gbufferModelViewInverse[3].xyz;
     vec3 ray_dir = mat3(gbufferModelViewInverse) * normalize(view_pos);
 
-    float distance_to_terrain =
-        (depth_max == 1.0 && !is_lod) ? -1.0 : length(view_pos) * CLOUDS_SCALE;
+    const float distance_to_terrain = -1.0;
 
 #ifndef BLOCKY_CLOUDS
     vec3 clear_sky = atmosphere_scattering(
