@@ -6,7 +6,7 @@
 uniform float biome_may_sandstorm;
 
 vec3 get_rain_color() {
-    return mix(0.033, 0.66, smoothstep(-0.1, 0.5, sun_dir.y)) * sunlight_color *
+    return mix(0.033, 0.28, smoothstep(-0.1, 0.5, sun_dir.y)) * sunlight_color *
         vec3(0.49, 0.65, 1.00);
 }
 

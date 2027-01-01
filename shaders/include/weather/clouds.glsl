@@ -156,7 +156,7 @@ CloudsParameters get_clouds_parameters(Weather weather) {
         dampen(day_factor);
     params.l0_extinction_coeff =
         mix(0.05, 0.1, smoothstep(0.0, 0.3, abs(sun_dir.y))) *
-        (1.0 - 0.33 * rainStrength) * (1.0 - 0.6 * params.l0_shadow) *
+        (1.0 - 0.10 * rainStrength) * (1.0 - 0.6 * params.l0_shadow) *
         CLOUDS_CUMULUS_DENSITY;
     params.l0_extinction_coeff *= 1.0 -
         0.4 *
@@ -168,7 +168,7 @@ CloudsParameters get_clouds_parameters(Weather weather) {
             );
     params.l0_extinction_coeff *= 1.0 - 0.5 * params.l0_cumulus_stratus_blend;
     params.l0_scattering_coeff =
-        params.l0_extinction_coeff * mix(1.00, 0.66, rainStrength);
+        params.l0_extinction_coeff * mix(1.00, 0.42, rainStrength);
 
     // Crepuscular rays
 

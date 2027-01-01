@@ -57,8 +57,9 @@ vec2 curl2D(vec2 coord) {
 float clouds_phase_single(float cos_theta) { // Single scattering phase function
     float forwards_a = klein_nishina_phase(
         cos_theta,
-        2600.0
-    ); // this gives a nice glow very close to the sun
+        mix(2600.0, 220.0, rainStrength)
+    ); // dampen blinding solar blowout spike inside storm clouds
+    forwards_a = min(forwards_a, mix(120.0, 3.5, rainStrength));
     float forwards_b = henyey_greenstein_phase(cos_theta, 0.8);
 
     return 0.8 *

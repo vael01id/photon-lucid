@@ -36,8 +36,8 @@ float cloud_cumulus_gap(float c_vert) {
     // colortex8.y stores vertical (un-slanted) all-layer transmittance (cumulus * altocumulus * cirrus)
     // so godrays and terrain clearings follow the uppermost cloud openings across sun elevations
     float rain_adapt = smoothstep(0.0, 0.35, rainStrength);
-    float lo = mix(0.38, 0.19, rain_adapt);
-    float hi = mix(0.85, 0.34, rain_adapt);
+    float lo = mix(0.38, 0.09, rain_adapt);
+    float hi = mix(0.85, 0.22, rain_adapt);
     return smoothstep(lo, hi, c_vert);
 }
 
@@ -138,7 +138,7 @@ vec2 render_cloud_shadow_map(vec2 uv) {
 
 #ifdef CLOUDS_ALTOCUMULUS
     extinction_coeff = mix(0.05, 0.1, day_factor) * CLOUDS_ALTOCUMULUS_DENSITY *
-        (1.0 - 0.33 * rainStrength);
+        (1.0 - 0.10 * rainStrength);
     t = intersect_sphere(
             ray_origin,
             light_dir,
@@ -154,20 +154,24 @@ vec2 render_cloud_shadow_map(vec2 uv) {
             density);
 #endif
 
+    // Un-floored top-layer cirrus/cirrocumulus shadow for colortex8.y godrays
+    float shadow_shaft = shadow;
 #ifdef CLOUDS_CIRRUS
     t = intersect_sphere(ray_origin, light_dir, clouds_cirrus_radius).y;
     pos = ray_origin + light_dir * t;
     distance_fade = exp2(-distance_fade_strength * length(pos.xy));
     density = clouds_cirrus_density(pos.xz, 0.5);
-    shadow *=
-        exp(-1.00 * distance_fade * clouds_cirrus_extinction_coeff *
-            clouds_cirrus_thickness * rcp(abs(light_dir.y) + eps) * density) *
-            0.5 +
-        0.5;
+    float shadow_cirrus = exp(
+        -1.00 * distance_fade * clouds_cirrus_extinction_coeff *
+        clouds_cirrus_thickness * rcp(abs(light_dir.y) + eps) * density
+    );
+    shadow *= shadow_cirrus * 0.5 + 0.5;
+    shadow_shaft *= shadow_cirrus;
 #endif
 
     // Store un-slanted all-layer transmittance in .y for full 8-bit precision & 0 per-step pow()
-    float shadow_all_vert = pow(max(shadow, 1e-4), clamp(light_dir.y, 0.12, 1.0));
+    float shadow_all_vert =
+        pow(max(shadow_shaft, 1e-4), clamp(light_dir.y, 0.12, 1.0));
     return vec2(shadow, shadow_all_vert);
 }
 #endif
