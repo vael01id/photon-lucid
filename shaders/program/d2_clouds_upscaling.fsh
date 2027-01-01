@@ -257,16 +257,19 @@ void main() {
         ? apparent_distance
         : min(apparent_distance, prev_dist_here);
 
-    // Only clear clouds behind LoD mountains or when camera is inside/above cloud layer.
-    // Foreground blocks below clouds are occluded by d4/c1 cloud_vis so revealing sky never leaves holes.
+    // Only clear clouds beyond foreground guard or when camera is inside/above cloud layer.
+    // Foreground vanilla/LoD geometry below clouds is occluded by d4/c1 cloud_vis so revealing sky never leaves holes.
     bool below_cumulus =
         CLOUDS_SCALE * (eyeAltitude - SEA_LEVEL) < CLOUDS_CUMULUS_ALTITUDE;
+    float cloud_ignore_dist_sq =
+        sqr(min(CLOUDS_CUMULUS_ALTITUDE, CLOUDS_CUMULUS_CONGESTUS_ALTITUDE) * 0.90);
     if (is_lod && !is_hand) {
 #ifdef LOD_MOD_ACTIVE
         vec3 terrain_view =
             screen_to_view_space(lod_projection_matrix_inverse, vec3(uv, depth_lod), true);
         float view_distance_squared = length_squared(terrain_view);
-        if (closest_distance < 59999.0 &&
+        if ((!below_cumulus || view_distance_squared * sqr(CLOUDS_SCALE) >= cloud_ignore_dist_sq) &&
+            closest_distance < 59999.0 &&
             view_distance_squared < sqr(closest_distance) * 0.92) {
             clouds_history = vec4(0.0, 0.0, 0.0, 1.0);
             clouds_data.x = 60000.0; // FP16-safe sentinel
@@ -275,10 +278,11 @@ void main() {
             return;
         }
 #endif
-    } else if (depth < 1.0 && !is_hand && !below_cumulus) {
+    } else if (depth < 1.0 && !is_hand) {
         vec3 terrain_view = screen_to_view_space(vec3(uv, depth), true);
         float view_distance_squared = length_squared(terrain_view);
-        if (closest_distance < 59999.0 &&
+        if ((!below_cumulus || view_distance_squared * sqr(CLOUDS_SCALE) >= cloud_ignore_dist_sq) &&
+            closest_distance < 59999.0 &&
             view_distance_squared < sqr(closest_distance) * 0.92) {
             clouds_history = vec4(0.0, 0.0, 0.0, 1.0);
             clouds_data.x = 60000.0; // FP16-safe sentinel
@@ -323,9 +327,10 @@ void main() {
 
     // Work out whether the history should be invalidated
     bool disocclusion = clamp01(previous_uv) != previous_uv;
+    disocclusion = disocclusion || history_data.y <= 0.0;
     disocclusion = disocclusion ||
         (history_depth > 0.0 && history_depth < 1.0 &&
-         distance_to_terrain_squared > sqr(128.0) &&
+         distance_to_terrain_squared * sqr(CLOUDS_SCALE) > cloud_ignore_dist_sq &&
          distance_to_terrain_squared < sqr(closest_distance));
     disocclusion = disocclusion || any(isnan(history)) || any(isinf(history));
     disocclusion = disocclusion || world_age_changed;
@@ -333,7 +338,7 @@ void main() {
     // Replace history if a disocclusion was detected
     if (disocclusion) {
         history = current;
-        history.z = ambient_scattering;
+        history_data.z = ambient_scattering;
     }
 
     // Perform neighbourhood clamping when moving quickly relative to the clouds

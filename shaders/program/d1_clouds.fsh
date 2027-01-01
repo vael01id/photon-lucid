@@ -165,16 +165,18 @@ void main() {
     vec2 new_uv =
         vec2(checkerboard_pos) / vec2(view_res) * rcp(float(taau_render_scale));
 
-    // Sample max depth over the 4x4 tile and ignore close foreground blocks below
-    // the cloud layer so peeking out from behind trees/hills never reveals a hole.
+    // Sample max depth over the 4x4 tile and ignore close foreground terrain (vanilla AND LoD)
+    // strictly below the lowest cloud layer so peeking past towers/trees/hills never reveals a hole.
     float depth_max = depth_max_4x4(depthtex1, taau_render_scale);
     bool below_cumulus =
         CLOUDS_SCALE * (eyeAltitude - SEA_LEVEL) < CLOUDS_CUMULUS_ALTITUDE;
+    float cloud_ignore_dist_sq =
+        sqr(min(CLOUDS_CUMULUS_ALTITUDE, CLOUDS_CUMULUS_CONGESTUS_ALTITUDE) * 0.90);
     if (depth_max < hand_depth) {
         depth_max = 1.0;
     } else if (depth_max < 1.0 && below_cumulus) {
         vec3 near_view = screen_to_view_space(vec3(new_uv, depth_max), false);
-        if (length_squared(near_view) < sqr(128.0)) {
+        if (length_squared(near_view) * sqr(CLOUDS_SCALE) < cloud_ignore_dist_sq) {
             depth_max = 1.0;
         }
     }
@@ -182,15 +184,22 @@ void main() {
     vec3 screen_pos = vec3(new_uv, depth_max);
     vec3 view_pos = screen_to_view_space(screen_pos, false);
 
-    // LoD terrain support
+    // LoD terrain support (apply the same below-cloud foreground guard to Voxy/DH geometry)
 #ifdef LOD_MOD_ACTIVE
     bool is_lod = false;
     if (depth_max >= 1.0) {
         float depth_lod = depth_max_4x4(lod_depth_tex, lod_depth_tex_scale);
         is_lod = is_lod_terrain(depth_max, depth_lod);
         if (is_lod) {
-            screen_pos = vec3(new_uv, depth_lod);
-            view_pos = screen_to_view_space(screen_pos, false, true);
+            vec3 lod_screen_pos = vec3(new_uv, depth_lod);
+            vec3 lod_view_pos = screen_to_view_space(lod_screen_pos, false, true);
+            if (below_cumulus &&
+                length_squared(lod_view_pos) * sqr(CLOUDS_SCALE) < cloud_ignore_dist_sq) {
+                is_lod = false;
+            } else {
+                screen_pos = lod_screen_pos;
+                view_pos = lod_view_pos;
+            }
         }
     }
 #else
