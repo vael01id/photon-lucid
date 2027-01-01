@@ -588,9 +588,11 @@ void main() {
         // Specular highlight
 
 #if defined WORLD_OVERWORLD || defined WORLD_END
-        fragment_color +=
-            get_specular_highlight(material, NoL, NoV, NoH, LoV, LoH) *
-            light_color * shadows * cloud_shadows * ao;
+        if (max_of(shadows) > eps) {
+            fragment_color +=
+                get_specular_highlight(material, NoL, NoV, NoH, LoV, LoH) *
+                light_color * shadows * cloud_shadows * ao;
+        }
 #endif
 
         // Specular reflections

@@ -251,7 +251,7 @@ void main() {
                 best_diff = diff;
                 best_s = tap.rgb;
             }
-            float w = exp(-diff * rcp(0.035));
+            float w = exp2(-diff * 41.219858); // exp(-diff / 0.035)
             sum_s += tap.rgb * w;
             sum_w += w;
         }

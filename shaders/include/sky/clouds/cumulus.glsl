@@ -160,14 +160,15 @@ vec2 clouds_cumulus_scattering(
 
     float phase = clouds_phase_single(cos_theta);
     vec3 phase_g = exp2(vec3(-0.7369656, -0.1520031, -1.7369656) * (1.0 + light_optical_depth));
+    float bounced_iso = isotropic_phase * bounced_light;
+    float min_scatter = scatter_amount * 0.005;
 
     for (uint i = 0u; i < 8u; ++i) {
         scattering.x += scatter_amount *
             exp(-extinct_amount * light_optical_depth) * phase *
             (1.0 - 0.5 * clouds_params.l0_shadow);
         scattering.x += scatter_amount *
-            exp(-extinct_amount * ground_optical_depth) * isotropic_phase *
-            bounced_light;
+            exp(-extinct_amount * ground_optical_depth) * bounced_iso;
         scattering.x += scatter_amount *
             exp(-extinct_amount * sky_optical_depth) * isotropic_phase *
             clouds_params.l0_shadow *
@@ -176,6 +177,9 @@ vec2 clouds_cumulus_scattering(
             exp(-extinct_amount * sky_optical_depth) * isotropic_phase;
 
         scatter_amount *= scattering_falloff * powder_effect;
+        if (i == 7u || scatter_amount < min_scatter) {
+            break;
+        }
         extinct_amount *= 0.4;
         phase_g *= 0.8;
 
