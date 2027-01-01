@@ -257,15 +257,26 @@ void main() {
         ? apparent_distance
         : min(apparent_distance, prev_dist_here);
 
-    // Early exit if clouds covered by vanilla or LoD terrain (never punch holes for hand)
-    if ((depth < 1.0 || is_lod) && !is_hand) {
+    // Only clear clouds behind LoD mountains or when camera is inside/above cloud layer.
+    // Foreground blocks below clouds are occluded by d4/c1 cloud_vis so revealing sky never leaves holes.
+    bool below_cumulus =
+        CLOUDS_SCALE * (eyeAltitude - SEA_LEVEL) < CLOUDS_CUMULUS_ALTITUDE;
+    if (is_lod && !is_hand) {
 #ifdef LOD_MOD_ACTIVE
-        vec3 terrain_view = is_lod
-            ? screen_to_view_space(lod_projection_matrix_inverse, vec3(uv, depth_lod), true)
-            : screen_to_view_space(vec3(uv, depth), true);
-#else
-        vec3 terrain_view = screen_to_view_space(vec3(uv, depth), true);
+        vec3 terrain_view =
+            screen_to_view_space(lod_projection_matrix_inverse, vec3(uv, depth_lod), true);
+        float view_distance_squared = length_squared(terrain_view);
+        if (closest_distance < 59999.0 &&
+            view_distance_squared < sqr(closest_distance) * 0.92) {
+            clouds_history = vec4(0.0, 0.0, 0.0, 1.0);
+            clouds_data.x = 60000.0; // FP16-safe sentinel
+            clouds_data.y = 0.0; // pixel age
+            clouds_data.z = 0.0; // ambient scattering
+            return;
+        }
 #endif
+    } else if (depth < 1.0 && !is_hand && !below_cumulus) {
+        vec3 terrain_view = screen_to_view_space(vec3(uv, depth), true);
         float view_distance_squared = length_squared(terrain_view);
         if (closest_distance < 59999.0 &&
             view_distance_squared < sqr(closest_distance) * 0.92) {
@@ -314,6 +325,7 @@ void main() {
     bool disocclusion = clamp01(previous_uv) != previous_uv;
     disocclusion = disocclusion ||
         (history_depth > 0.0 && history_depth < 1.0 &&
+         distance_to_terrain_squared > sqr(128.0) &&
          distance_to_terrain_squared < sqr(closest_distance));
     disocclusion = disocclusion || any(isnan(history)) || any(isinf(history));
     disocclusion = disocclusion || world_age_changed;

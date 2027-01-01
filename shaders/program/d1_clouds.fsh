@@ -165,16 +165,18 @@ void main() {
     vec2 new_uv =
         vec2(checkerboard_pos) / vec2(view_res) * rcp(float(taau_render_scale));
 
-    // Sample exact terrain depth at this ray (prevents sky depth bleeding onto mountain edges)
-    ivec2 depth_texel = clamp(
-        ivec2(new_uv * vec2(textureSize(depthtex1, 0))),
-        ivec2(0),
-        textureSize(depthtex1, 0) - 1
-    );
-    float depth_max = texelFetch(depthtex1, depth_texel, 0).x;
-    // Render clouds behind the hand/held item so moving it never punches a blue hole
+    // Sample max depth over the 4x4 tile and ignore close foreground blocks below
+    // the cloud layer so peeking out from behind trees/hills never reveals a hole.
+    float depth_max = depth_max_4x4(depthtex1, taau_render_scale);
+    bool below_cumulus =
+        CLOUDS_SCALE * (eyeAltitude - SEA_LEVEL) < CLOUDS_CUMULUS_ALTITUDE;
     if (depth_max < hand_depth) {
         depth_max = 1.0;
+    } else if (depth_max < 1.0 && below_cumulus) {
+        vec3 near_view = screen_to_view_space(vec3(new_uv, depth_max), false);
+        if (length_squared(near_view) < sqr(128.0)) {
+            depth_max = 1.0;
+        }
     }
 
     vec3 screen_pos = vec3(new_uv, depth_max);
@@ -184,12 +186,7 @@ void main() {
 #ifdef LOD_MOD_ACTIVE
     bool is_lod = false;
     if (depth_max >= 1.0) {
-        ivec2 lod_texel = clamp(
-            ivec2(new_uv * vec2(textureSize(lod_depth_tex, 0))),
-            ivec2(0),
-            textureSize(lod_depth_tex, 0) - 1
-        );
-        float depth_lod = texelFetch(lod_depth_tex, lod_texel, 0).x;
+        float depth_lod = depth_max_4x4(lod_depth_tex, lod_depth_tex_scale);
         is_lod = is_lod_terrain(depth_max, depth_lod);
         if (is_lod) {
             screen_pos = vec3(new_uv, depth_lod);
