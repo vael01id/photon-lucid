@@ -125,7 +125,12 @@ mat2x3 raymarch_air_fog(
         vec3 shadow_screen_pos = distort_shadow_space(shadow_pos) * 0.5 + 0.5;
 
 #if defined SHADOW && !defined PROGRAM_DEFERRED0
-        bool in_shadow_bounds = clamp01(shadow_screen_pos) == shadow_screen_pos;
+        vec2 edge_dist = min(shadow_screen_pos.xy, 1.0 - shadow_screen_pos.xy);
+        float z_fade = smoothstep(0.0, 0.08, shadow_screen_pos.z) *
+            smoothstep(0.0, 0.08, 1.0 - shadow_screen_pos.z);
+        float shadow_bounds_fade =
+            smoothstep(0.0, 0.12, min(edge_dist.x, edge_dist.y)) * z_fade;
+        bool in_shadow_bounds = shadow_bounds_fade > eps;
 #ifdef AIR_FOG_COLORED_LIGHT_SHAFTS
         vec3 shadow = vec3(1.0);
         if (in_shadow_bounds) {
@@ -142,7 +147,11 @@ mat2x3 raymarch_air_fog(
                 step(depth0, shadow_screen_pos.z) * step(eps, max_of(color));
 
             color = color * color_weight + (1.0 - color_weight);
-            shadow = step(shadow_screen_pos.z, depth1) * color;
+            shadow = mix(
+                vec3(1.0),
+                step(shadow_screen_pos.z, depth1) * color,
+                shadow_bounds_fade
+            );
         }
 #else
         float shadow = 1.0;
@@ -153,7 +162,11 @@ mat2x3 raymarch_air_fog(
                 ivec2(max_shadow_texel)
             );
             float depth1 = texelFetch(shadowtex1, shadow_texel, 0).x;
-            shadow = step(shadow_screen_pos.z, depth1);
+            shadow = mix(
+                1.0,
+                step(shadow_screen_pos.z, depth1),
+                shadow_bounds_fade
+            );
         }
 #endif
 #else

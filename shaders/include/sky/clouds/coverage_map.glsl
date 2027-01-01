@@ -71,8 +71,8 @@ vec2 project_clouds_cumulus_coverage_map(vec3 pos) {
 float render_clouds_cumulus_coverage_map(vec2 uv) {
     // Get clouds position
     vec2 pos = uv * 2.0 - 1.0;
-    pos *= (1.0 - clouds_coverage_map_distortion) /
-        (1.0 - length(pos) * clouds_coverage_map_distortion);
+    float len = min(length(pos) * clouds_coverage_map_distortion, 0.999);
+    pos *= (1.0 - clouds_coverage_map_distortion) / max(1.0 - len, 1e-3);
     pos *= 0.5 * clouds_cumulus_coverage_map_scale;
 
     return clouds_cumulus_local_coverage(pos);

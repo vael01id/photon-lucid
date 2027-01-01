@@ -24,7 +24,8 @@ vec2 project_cloud_shadow_map(vec3 scene_pos) {
 
 vec3 unproject_cloud_shadow_map(vec2 cloud_shadow_pos) {
     cloud_shadow_pos = cloud_shadow_pos * 2.0 - 1.0;
-    cloud_shadow_pos /= 1.0 - length(cloud_shadow_pos);
+    float len = min(length(cloud_shadow_pos), 0.999);
+    cloud_shadow_pos /= max(1.0 - len, 1e-3);
 
     vec3 shadow_view_pos = vec3(cloud_shadow_pos * cloud_shadow_extent, 1.0);
 
@@ -67,6 +68,10 @@ float get_cloud_shadows(sampler2D cloud_shadow_map, vec3 scene_pos) {
 #include "/include/sky/clouds/cumulus_congestus.glsl"
 
 vec2 render_cloud_shadow_map(vec2 uv) {
+    if (length(uv * 2.0 - 1.0) >= 0.99) {
+        return vec2(1.0);
+    }
+
     // Transform position from scene-space to clouds-space
     vec3 ray_origin = unproject_cloud_shadow_map(uv);
     ray_origin =

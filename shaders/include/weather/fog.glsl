@@ -92,13 +92,15 @@ OverworldFogParameters get_fog_parameters(Weather weather) {
         AIR_FOG_MIE_DENSITY_MIDNIGHT * time_midnight +
         AIR_FOG_MIE_DENSITY_BLUE_HOUR * blue_hour;
 
-    // Weather influence
+    // Weather influence (r^2.5 curve avoids 8.5x Mie flash mid clear->rain transition)
+    float rain_w = rainStrength * biome_may_rain;
+    float rain_mie_blend = rain_w * rain_w * sqrt(max(rain_w, 0.0));
     mie =
         mix(mie +
                 8.0 * AIR_FOG_MIE_DENSITY_NOON *
                     sqr(clamp01(weather.humidity * rcp(0.8))),
             AIR_FOG_MIE_DENSITY_RAIN,
-            rainStrength * biome_may_rain);
+            rain_mie_blend);
     mie = mix(mie, AIR_FOG_MIE_DENSITY_SNOW, rainStrength * biome_may_snow);
 
     float mie_albedo = mix(0.9, 0.5, rainStrength * biome_may_rain);
