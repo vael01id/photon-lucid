@@ -93,23 +93,21 @@ mat2x3 raymarch_air_fog(
     ray_length = sky ? distance_to_volume_end : ray_length;
     ray_length = clamp(ray_length - distance_to_volume_start, 0.0, fog_end);
 
-    float vl_length = min(ray_length, air_fog_vl_max_distance);
-    float tail_len = max0(ray_length - vl_length);
+    // Span full fog_end with Eclipse-style exponential step distribution (same step count, 0 extra cost)
+    float vl_length = ray_length;
 
     uint step_count = uint(
-        float(air_fog_min_step_count) + air_fog_step_count_growth * vl_length
+        float(air_fog_min_step_count) + air_fog_step_count_growth * min(vl_length, air_fog_vl_max_distance)
     );
     step_count = min(step_count, air_fog_max_step_count);
 
-    float step_length = vl_length * rcp(float(step_count));
-
-    vec3 world_step = world_dir * step_length;
-    vec3 world_pos = world_start_pos +
-        world_dir * (distance_to_volume_start + step_length * dither);
-
-    vec3 shadow_step = shadow_dir * step_length;
-    vec3 shadow_pos = shadow_start_pos +
-        shadow_dir * (distance_to_volume_start + step_length * dither);
+    const float exp_factor = 11.0;
+    const float inv_exp = rcp(exp_factor);
+    const float inv_span = rcp(1.0 - inv_exp);
+    float inv_steps = rcp(float(step_count));
+    float step_mul = pow(exp_factor, inv_steps);
+    float p_d = pow(exp_factor, dither * inv_steps);
+    float dd_scale = log(exp_factor) * inv_steps * rcp(exp_factor - 1.0);
 
     vec3 transmittance = vec3(1.0);
 
@@ -120,8 +118,12 @@ mat2x3 raymarch_air_fog(
     int max_shadow_texel = int(shadowMapResolution * MC_SHADOW_QUALITY) - 1;
 #endif
 
-    for (int i = 0; i < step_count;
-         ++i, world_pos += world_step, shadow_pos += shadow_step) {
+    for (int i = 0; i < step_count; ++i, p_d *= step_mul) {
+        float d = clamp01((p_d * inv_exp - inv_exp) * inv_span);
+        float step_length = max(vl_length * p_d * dd_scale, eps);
+        float t = distance_to_volume_start + d * vl_length;
+        vec3 world_pos = world_start_pos + world_dir * t;
+        vec3 shadow_pos = shadow_start_pos + shadow_dir * t;
         vec3 shadow_screen_pos = distort_shadow_space(shadow_pos) * 0.5 + 0.5;
 
 #if defined SHADOW && !defined PROGRAM_DEFERRED0
@@ -170,7 +172,13 @@ mat2x3 raymarch_air_fog(
         }
 #endif
 #else
-#define shadow 1.0
+        float shadow = 1.0;
+#endif
+
+#if defined CLOUD_SHADOWS && !defined PROGRAM_DEFERRED0
+        // Carve Eclipse-style godrays through cloud breaks across the entire valley (1 cached fetch/step)
+        float c_shadow = get_cloud_shadows(colortex8, world_pos - cameraPosition);
+        shadow *= c_shadow * c_shadow;
 #endif
 
         vec2 density = air_fog_density(world_pos) * step_length;
@@ -190,52 +198,6 @@ mat2x3 raymarch_air_fog(
         light_sky[1] += visible_scattering * density.y;
 
         transmittance *= step_transmittance;
-    }
-
-    // Exact analytic tail beyond shadow-raymarched zone (0 texture fetches)
-    if (tail_len > eps) {
-        const vec2 mul = -rcp(air_fog_falloff_half_life);
-        const vec2 add = -mul * air_fog_falloff_start;
-
-        float tail_start_y =
-            world_start_pos.y + world_dir.y * (distance_to_volume_start + vl_length);
-        float tail_end_y = tail_start_y + world_dir.y * tail_len;
-        float y_lo = min(tail_start_y, tail_end_y);
-        float y_hi = max(tail_start_y, tail_end_y);
-
-        vec2 tail_airmass;
-        if (abs(world_dir.y) < 1e-4) {
-            tail_airmass = exp2(min(tail_start_y * mul + add, 0.0)) * tail_len;
-        } else {
-            vec2 flat_len = max0(min(vec2(y_hi), air_fog_falloff_start) - y_lo);
-            vec2 exp_lo = max(vec2(y_lo), air_fog_falloff_start);
-            vec2 exp_hi = max(vec2(y_hi), air_fog_falloff_start);
-            vec2 exp_int = (exp2((exp_hi - air_fog_falloff_start) * mul) -
-                            exp2((exp_lo - air_fog_falloff_start) * mul)) /
-                (log(2.0) * mul);
-            tail_airmass = clamp(
-                (flat_len + max0(exp_int)) / abs(world_dir.y),
-                0.0,
-                tail_len
-            );
-        }
-        tail_airmass *=
-            linear_step(air_fog_volume_bottom, SEA_LEVEL, 0.5 * (y_lo + y_hi)) *
-            (0.5 * OVERWORLD_FOG_INTENSITY);
-
-        vec3 tail_od =
-            fog_params.rayleigh_scattering_coeff * tail_airmass.x +
-            fog_params.mie_extinction_coeff * tail_airmass.y;
-        vec3 tail_trans = exp(-tail_od);
-        vec3 tail_frac = (1.0 - tail_trans) / max(tail_od, eps);
-        vec3 tail_vis = tail_frac * transmittance;
-
-        light_sun[0] += tail_vis * tail_airmass.x;
-        light_sun[1] += tail_vis * tail_airmass.y;
-        light_sky[0] += tail_vis * tail_airmass.x;
-        light_sky[1] += tail_vis * tail_airmass.y;
-
-        transmittance *= tail_trans;
     }
 
     light_sun[0] *= fog_params.rayleigh_scattering_coeff;
@@ -271,12 +233,15 @@ mat2x3 raymarch_air_fog(
     scattering += 2.0 * light_sky * vec2(isotropic_phase) * ambient_color;
 
     for (int i = 0; i < 4; ++i) {
-        float mie_phase = 0.7 * henyey_greenstein_phase(LoV, 0.5 * anisotropy) +
-            0.3 * henyey_greenstein_phase(LoV, -0.2 * anisotropy);
+        float mie_phase =
+            0.55 * henyey_greenstein_phase(LoV, 0.68 * anisotropy) +
+            0.30 * henyey_greenstein_phase(LoV, 0.35 * anisotropy) +
+            0.15 * henyey_greenstein_phase(LoV, -0.2 * anisotropy);
 
+        // Keep sunlit beams vibrant through cloud breaks even during rain (cloud_shadow blocks overcast)
         scattering += scatter_amount *
             (light_sun * vec2(isotropic_phase, mie_phase)) * light_color *
-            (1.0 - 0.9 * rainStrength);
+            mix(1.0, 0.55, rainStrength);
 
         scatter_amount *= 0.5;
         anisotropy *= 0.7;

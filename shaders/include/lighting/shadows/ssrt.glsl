@@ -78,9 +78,9 @@ bool raymarch_shadow(
             float z_bias = max(0.06, z_ray * 0.0012);
             float z_norm = max0(z_ray * inv_far);
             float rel_dist = z_diff / max(z_ray, eps);
-            // Relative thickness accommodates top-down canopy->ground shadows over Voxy
+            // Match Eclipse SSRT_Shadows relative thickness (~2.5m @ 100m, stops giant black blobs)
             bool inside =
-                z_diff > z_bias && rel_dist < 0.12 / (1.0 + 0.5 * z_norm);
+                z_diff > z_bias && rel_dist < 0.035 / (1.0 + z_norm);
             hit = inside || hit;
 
             if (sss_raymarch) {
