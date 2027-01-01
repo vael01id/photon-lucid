@@ -46,7 +46,8 @@ bool raymarch_shadow(
     bool sss_raymarch = has_sss;
     vec3 exit_pos = ray_origin_screen;
     ivec2 max_depth_texel = textureSize(depth_sampler, 0) - 1;
-    vec2 depth_tex_size = vec2(max_depth_texel + 1);
+    // Match rendered TAAU bounds [0, view_res * taau_render_scale) for BOTH colortex15 and vxDepthTexOpaque
+    vec2 active_depth_size = min(view_res * taau_render_scale, vec2(max_depth_texel + 1));
     float inv_far = rcp(max(z_far, 1.0));
 
     for (uint i = 0u; i < step_count; ++i, ray_pos += ray_step) {
@@ -60,7 +61,7 @@ bool raymarch_shadow(
         }
 
         ivec2 depth_texel = clamp(
-            ivec2(ray_pos.xy * depth_tex_size),
+            ivec2(ray_pos.xy * active_depth_size),
             ivec2(0),
             max_depth_texel
         );

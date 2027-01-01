@@ -59,8 +59,8 @@ vec4 draw_crepuscular_rays(
     }
 
     float horizon_fade = smoothstep(-0.02, 0.06, ray_direction_world.y);
-    float rain_fade = 1.0 - smoothstep(0.0, 0.55, rainStrength);
-    if (horizon_fade <= eps || rain_fade <= eps) {
+    float rain_fade = mix(1.0, 0.35, smoothstep(0.0, 0.8, rainStrength));
+    if (horizon_fade <= eps) {
         return vec4(vec3(0.0), 1.0);
     }
 

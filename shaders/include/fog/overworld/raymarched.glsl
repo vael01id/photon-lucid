@@ -110,6 +110,7 @@ mat2x3 raymarch_air_fog(
     float dd_scale = log(exp_factor) * inv_steps * rcp(exp_factor - 1.0);
 
     vec3 transmittance = vec3(1.0);
+    float shaft_mie_sun = 0.0;
 
     mat2x3 light_sun = mat2x3(0.0); // Rayleigh, mie
     mat2x3 light_sky = mat2x3(0.0); // Rayleigh, mie
@@ -177,8 +178,11 @@ mat2x3 raymarch_air_fog(
 
 #if defined CLOUD_SHADOWS && !defined PROGRAM_DEFERRED0
         // Carve Eclipse-style godrays through cloud breaks across the entire valley (1 cached fetch/step)
-        float c_shadow = get_cloud_shadows(colortex8, world_pos - cameraPosition);
-        shadow *= c_shadow * c_shadow;
+        float c_shadow_raw = get_cloud_shadows(colortex8, world_pos - cameraPosition);
+        float c_shadow = smoothstep(0.18, 0.85, c_shadow_raw);
+        shadow *= c_shadow;
+#else
+        float c_shadow = 1.0;
 #endif
 
         vec2 density = air_fog_density(world_pos) * step_length;
@@ -196,6 +200,13 @@ mat2x3 raymarch_air_fog(
         light_sun[1] += visible_scattering * density.y * shadow;
         light_sky[0] += visible_scattering * density.x;
         light_sky[1] += visible_scattering * density.y;
+
+        // Eclipse-style high-altitude Mie shaft media (171-block half-life vs Photon's 7-block),
+        // strictly added to sunlit rays so valleys at Y=100..280 get godrays without washing out sky
+        float shaft_haze = exp2(-max0(world_pos.y - SEA_LEVEL) * rcp(171.0)) *
+            step_length * max(skylight, eye_skylight);
+        shaft_mie_sun += shaft_haze * dot(visible_scattering, vec3(0.333)) *
+            dot(vec3(shadow), vec3(0.333));
 
         transmittance *= step_transmittance;
     }
@@ -247,6 +258,15 @@ mat2x3 raymarch_air_fog(
         anisotropy *= 0.7;
     }
     //*/
+
+    // Eclipse fogPhase() forward lobe for crisp cloud-carved valley godrays
+    float ecl_lin = clamp(-LoV * 0.5 + 0.5, 0.001, 1.0);
+    float ecl_phase =
+        exp2(pow(ecl_lin, 0.3) * -15.0) * 1.5 +
+        sqrt(exp2(sqrt(ecl_lin) * -12.5));
+    float shaft_strength = mix(0.00045, 0.0014, rainStrength) *
+        OVERWORLD_FOG_INTENSITY * max0(light_dir.y * 2.5);
+    scattering += min(shaft_mie_sun, 400.0) * ecl_phase * shaft_strength * light_color;
 
     scattering *= clamp01(1.0 - blindness - darknessFactor);
 
